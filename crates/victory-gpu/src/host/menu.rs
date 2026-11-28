@@ -402,17 +402,125 @@ fn lit(lines: &[String], x: u32, y: u32) -> bool {
     (glyph(c.to_ascii_uppercase())[(y % CELL.1) as usize] >> (GLYPH.0 - 1 - x % CELL.0)) & 1 != 0
 }
 
-fn painted(lines: &[String], scale: u32, colours: [&[u8]; 2], pitch: usize) -> Vec<u8> {
+/// The box's palette (sRGB): a dark panel, a header band with an accent line under it, the
+/// picked line on a bar with an accent edge, values in a lighter accent, marks (LIVE, *) in amber,
+/// actions in blue, help and the link dimmed.
+mod palette {
+    pub(super) const PANEL: [u8; 3] = [0x0E, 0x11, 0x18];
+    pub(super) const HEADER: [u8; 3] = [0x17, 0x1C, 0x27];
+    pub(super) const RIM: [u8; 3] = [0x2A, 0x32, 0x42];
+    pub(super) const ACCENT: [u8; 3] = [0x76, 0xB9, 0x00];
+    pub(super) const PICKED: [u8; 3] = [0x22, 0x30, 0x4A];
+    pub(super) const TEXT: [u8; 3] = [0xE4, 0xE8, 0xF0];
+    pub(super) const DIM: [u8; 3] = [0x8B, 0x93, 0xA7];
+    pub(super) const FAINT: [u8; 3] = [0x5C, 0x64, 0x78];
+    pub(super) const VALUE: [u8; 3] = [0xA6, 0xE3, 0x6B];
+    pub(super) const MARK: [u8; 3] = [0xFF, 0xB5, 0x47];
+    pub(super) const ACTION: [u8; 3] = [0x7F, 0xB8, 0xFF];
+    pub(super) const ABOUT: [u8; 3] = [0x9C, 0xC3, 0xFF];
+}
+
+/// The text colour of character `col` of box line `row`, and the colour behind it.
+/// Lines 0 and 1 are the title and the help, lines from 3 the list (`>` marks the picked one),
+/// the last two the note and the link; the lines in between say what the picked line does.
+/// A single line is the frame-rate line in the corner.
+fn cell_colours(lines: &[String], row: usize, col: usize) -> ([u8; 3], [u8; 3]) {
+    use palette::*;
+    if lines.len() == 1 {
+        return (VALUE, PANEL);
+    }
+    let Some(line) = lines.get(row) else { return (TEXT, PANEL) };
+    let last = lines.len().saturating_sub(1);
+    match row {
+        0 => return (ACCENT, HEADER),
+        1 => return (DIM, HEADER),
+        2 => return (TEXT, PANEL),
+        r if r == last => return (FAINT, PANEL),
+        r if r + 1 == last => return (MARK, PANEL),
+        _ => {}
+    }
+    let list_end = 3 + ROWS;
+    if row >= list_end {
+        return (ABOUT, PANEL);
+    }
+    let picked = line.starts_with('>');
+    let back = if picked { PICKED } else { PANEL };
+    if col == 0 {
+        return (ACCENT, back);
+    }
+    let bytes = line.as_bytes();
+    // A setting's line: "  LABEL ... < VALUE > MARK"; else an action (or a row of a list).
+    let open = line.find(" < ");
+    let close = line.rfind(" >");
+    let fore = match (open, close) {
+        (Some(o), Some(c)) if c > o => {
+            if col <= o {
+                TEXT
+            } else if col == o + 1 || col == c + 1 {
+                FAINT
+            } else if col < c + 1 {
+                VALUE
+            } else {
+                MARK
+            }
+        }
+        _ if bytes.get(col).is_some() => {
+            if line.trim_start_matches(['>', ' ']).starts_with("BACK") { DIM } else if open.is_none() && row >= 3 { ACTION } else { TEXT }
+        }
+        _ => TEXT,
+    };
+    (if picked && fore == TEXT { [0xFF; 3] } else { fore }, back)
+}
+
+fn painted(lines: &[String], scale: u32, format: DXGI_FORMAT, pitch: usize) -> Vec<u8> {
     let (width, height) = size(scale);
-    let bytes = colours[0].len();
+    let paint = |rgb: [u8; 3]| super::font::encode(format, rgb).unwrap_or_else(|| vec![0; 4]);
+    let bytes = paint(palette::PANEL).len();
     let mut out = vec![0; pitch * height as usize];
-    for y in 0..height / scale {
+    let single = lines.len() == 1;
+    // Each colour once.
+    let mut cache: Vec<([u8; 3], Vec<u8>)> = Vec::new();
+    let mut pixel = |rgb: [u8; 3]| -> Vec<u8> {
+        if let Some((_, p)) = cache.iter().find(|(c, _)| *c == rgb) {
+            return p.clone();
+        }
+        let p = paint(rgb);
+        cache.push((rgb, p.clone()));
+        p
+    };
+    let (w, h) = (width / scale, height / scale);
+    // The header band ends under the help line, an accent line below it.
+    let band_end = RIM + 2 * CELL.1 + 1;
+    for y in 0..h {
         let top = pitch * (y * scale) as usize;
-        for x in 0..width / scale {
-            let colour = colours[usize::from(lit(lines, x, y))];
+        for x in 0..w {
+            let rim = x == 0 || y == 0 || x + 1 == w || y + 1 == h;
+            let rgb = if rim && !single {
+                palette::RIM
+            } else {
+                let inside = (x.checked_sub(RIM), y.checked_sub(RIM));
+                let (fore, back) = match inside {
+                    (Some(cx), Some(cy)) => cell_colours(lines, (cy / CELL.1) as usize, (cx / CELL.0) as usize),
+                    _ => (palette::TEXT, if !single && y < band_end { palette::HEADER } else { palette::PANEL }),
+                };
+                let row = y.checked_sub(RIM).map(|cy| (cy / CELL.1) as usize);
+                // The picked line's bar runs the box's width, with an accent edge on the left.
+                let picked = !single && row.is_some_and(|r| (3..3 + ROWS).contains(&r) && lines.get(r).is_some_and(|l| l.starts_with('>')));
+                let back = if picked { palette::PICKED } else if !single && y < band_end { palette::HEADER } else { back };
+                if !single && y == band_end {
+                    palette::ACCENT
+                } else if picked && (1..3).contains(&x) {
+                    palette::ACCENT
+                } else if lit(lines, x, y) {
+                    fore
+                } else {
+                    back
+                }
+            };
+            let colour = pixel(rgb);
             for i in 0..scale {
                 let at = top + (x * scale + i) as usize * bytes;
-                out[at..at + bytes].copy_from_slice(colour);
+                out[at..at + bytes].copy_from_slice(&colour);
             }
         }
         for i in 1..scale as usize {
@@ -466,8 +574,10 @@ impl Buffers {
     }
 
     fn write(&mut self, lines: &[String]) {
-        let Some(colours) = colours(self.format) else { return };
-        let picture = painted(lines, self.scale, colours, self.pitch as usize);
+        if colours(self.format).is_none() {
+            return;
+        }
+        let picture = painted(lines, self.scale, self.format, self.pitch as usize);
         self.turn = (self.turn + 1) % UPLOADS;
         // SAFETY: a mapped upload buffer of the picture's size, which the card read frames ago.
         unsafe { std::ptr::copy_nonoverlapping(picture.as_ptr(), self.uploads[self.turn].1, picture.len()) };

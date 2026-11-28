@@ -77,3 +77,58 @@ pub(super) fn colours(format: DXGI_FORMAT) -> Option<[&'static [u8]; 2]> {
         _ => return None,
     })
 }
+
+/// The bytes of one opaque pixel of colour `rgb` (sRGB, 0-255) in a swap chain's format:
+/// the settings menu's palette. Blue-red order follows the format; a float format takes the
+/// colour as linear light (scRGB), so it looks the same as in the 8-bit formats.
+pub(super) fn encode(format: DXGI_FORMAT, [r, g, b]: [u8; 3]) -> Option<Vec<u8>> {
+    let linear = |c: u8| {
+        let c = f32::from(c) / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    Some(match format {
+        DXGI_FORMAT_R8G8B8A8_UNORM => vec![r, g, b, 0xFF],
+        DXGI_FORMAT_B8G8R8A8_UNORM => vec![b, g, r, 0xFF],
+        DXGI_FORMAT_R10G10B10A2_UNORM => {
+            let ten = |c: u8| u32::from(c) * 1023 / 255;
+            (ten(r) | ten(g) << 10 | ten(b) << 20 | 3 << 30).to_le_bytes().to_vec()
+        }
+        DXGI_FORMAT_R16G16B16A16_FLOAT => [linear(r), linear(g), linear(b), 1.0]
+            .iter()
+            .flat_map(|&v| half(v).to_le_bytes())
+            .collect(),
+        _ => return None,
+    })
+}
+
+/// A float in `0..=1` as an IEEE half (enough for colours: no infinities or tiny values).
+fn half(v: f32) -> u16 {
+    let v = v.clamp(0.0, 1.0);
+    if v < 6.1e-5 {
+        return 0;
+    }
+    let bits = v.to_bits();
+    let exp = ((bits >> 23) & 0xFF) as i32 - 127 + 15;
+    let mant = (bits >> 13) & 0x3FF;
+    ((exp as u32) << 10 | mant) as u16
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+
+    #[test]
+    fn white_and_black_match_the_old_pixels() {
+        for format in [DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT] {
+            let [black, white] = colours(format).unwrap();
+            assert_eq!(encode(format, [0, 0, 0]).unwrap(), black, "{format:?}");
+            assert_eq!(encode(format, [255, 255, 255]).unwrap(), white, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn blue_and_red_follow_the_format() {
+        assert_eq!(encode(DXGI_FORMAT_R8G8B8A8_UNORM, [1, 2, 3]).unwrap(), [1, 2, 3, 0xFF]);
+        assert_eq!(encode(DXGI_FORMAT_B8G8R8A8_UNORM, [1, 2, 3]).unwrap(), [3, 2, 1, 0xFF]);
+    }
+}
