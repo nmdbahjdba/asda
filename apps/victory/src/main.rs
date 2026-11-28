@@ -491,8 +491,15 @@ fn main() -> Result<()> {
                 println!("Preloading on {n} threads at a time (VICTORY_PRELOAD_JOBS / --jobs).");
             }
             play::explain_preload();
+            // `VICTORY_PRELOAD_QUICK=1` (the launcher's "Quick preload"): of the pipelines, only
+            // those earlier runs made while loading, which a full preload makes first anyway; the
+            // rest are made as the game needs them.
+            let quick = std::env::var_os("VICTORY_PRELOAD_QUICK").is_some_and(|v| v == "1");
+            if quick {
+                println!("Quick preload: only the pipelines earlier runs used while loading (VICTORY_PRELOAD_QUICK=1).");
+            }
             translate::precompile(paths, jobs)?;
-            warm::run(jobs, None, false, false, None)?;
+            warm::run(jobs, None, false, quick, None)?;
             warm::into_library(jobs)
         }
         #[cfg(windows)]

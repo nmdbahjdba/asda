@@ -12,6 +12,13 @@ One window to set up and start the game without editing files:
 - **Stats:** the last session (median, worst and best FPS, draws, card busy).
 - **Output:** what `victory.exe` writes while it runs.
 
+- **Quick preload / Full preload:** quick builds only the pipelines your earlier runs used while
+  loading (minutes); full builds every one the game ever made (can take an hour on a new build).
+- **Updates by itself:** at start and every 6 hours it looks for a newer `victory.exe`
+  (trustno1-coder's releases) and a newer launcher (this fork's `launcher-v*` releases), checks each
+  download's SHA-256 and installs it once the game is closed. Settings › Launcher › Updates has the
+  switch and a "Check now" button.
+
 The in-game F1 menu is in colour too (title band, picked row, values, notes).
 
 ## Using a release

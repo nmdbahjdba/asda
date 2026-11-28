@@ -50,7 +50,7 @@ static class Paths
         if (build != "diag")
         {
             candidates.Add(Path.Combine(AppContext.BaseDirectory, "victory.exe"));
-            var game = Prefs.Load().GameExe;
+            var game = VictoryLauncher.Prefs.Load().GameExe;
             if (!string.IsNullOrEmpty(game) && Path.GetDirectoryName(game) is { } dir) candidates.Add(Path.Combine(dir, "victory.exe"));
         }
         return candidates.FirstOrDefault(File.Exists);
@@ -175,6 +175,23 @@ sealed class Prefs
     public string Build { get; set; } = "release";
     public List<string> Extra { get; set; } = new();
     public bool CloseOnPlay { get; set; }
+    /// Updates are fetched and installed by themselves (never while the game runs).
+    public bool AutoUpdate { get; set; } = true;
+    /// The VIctory-NVIDIA release the victory.exe beside the launcher came from (an update writes
+    /// it; a release zip names its own in version.json).
+    public string VictoryTag { get; set; } = "";
+
+    /// The VIctory-NVIDIA release the zip's victory.exe was built on, from version.json.
+    public static string BundledVictoryTag()
+    {
+        try
+        {
+            var file = Path.Combine(AppContext.BaseDirectory, "version.json");
+            if (File.Exists(file)) return (string?)JsonNode.Parse(File.ReadAllText(file))?["victory"] ?? "";
+        }
+        catch { }
+        return "";
+    }
 
     static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
@@ -217,5 +234,6 @@ sealed class Prefs
         ["build"] = Build,
         ["extra"] = string.Join("\n", Extra),
         ["closeOnPlay"] = CloseOnPlay,
+        ["autoUpdate"] = AutoUpdate,
     };
 }

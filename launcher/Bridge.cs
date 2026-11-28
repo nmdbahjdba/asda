@@ -26,6 +26,121 @@ sealed class Bridge : IDisposable
             SendLast();
         });
         ticker = new System.Threading.Timer(_ => Tick(), null, 1500, 2000);
+        // Updates: a first look a few seconds after the start, then every 6 hours.
+        updTimer = new System.Threading.Timer(_ => _ = CheckUpdates(false), null, TimeSpan.FromSeconds(4), TimeSpan.FromHours(6));
+    }
+
+    // ---------- updates ----------
+    readonly System.Threading.Timer updTimer;
+    readonly SemaphoreSlim updLock = new(1, 1);
+    Release? victoryRel, launcherRel;
+    bool victoryNew, launcherNew, autoFailed;
+    string updState = "idle";
+    string? updNote, updError, updChecked;
+
+    string VictoryTagNow() => prefs.VictoryTag.Length > 0 ? prefs.VictoryTag : Prefs.BundledVictoryTag();
+
+    JsonObject UpdateInfo() => new()
+    {
+        ["type"] = "update",
+        ["state"] = updState,
+        ["note"] = updNote,
+        ["error"] = updError,
+        ["checked"] = updChecked,
+        ["auto"] = prefs.AutoUpdate,
+        ["launcher"] = new JsonObject
+        {
+            ["current"] = Updater.Current.ToString(3),
+            ["latest"] = launcherRel is { } l ? Updater.LauncherVersion(l)?.ToString(3) : null,
+            ["available"] = launcherNew,
+            ["updatable"] = Updater.LauncherUpdatable,
+            ["page"] = launcherRel?.Page,
+        },
+        ["victory"] = new JsonObject
+        {
+            ["current"] = VictoryTagNow() is { Length: > 0 } t ? t : null,
+            ["latest"] = victoryRel?.Tag,
+            ["available"] = victoryNew,
+            ["updatable"] = Updater.UpdatableVictory() != null,
+            ["page"] = victoryRel?.Page,
+        },
+    };
+
+    async Task CheckUpdates(bool asked)
+    {
+        if (!await updLock.WaitAsync(0)) return;
+        try
+        {
+            updState = "checking"; updError = null; Post(UpdateInfo());
+            var victoryTask = Updater.LatestVictory();
+            var launcherTask = Updater.LatestLauncher();
+            try { victoryRel = await victoryTask; } catch (Exception e) { updError = "VIctory-NVIDIA releases: " + e.Message; }
+            try { launcherRel = await launcherTask; } catch (Exception e) { updError ??= "Launcher releases: " + e.Message; }
+
+            victoryNew = false;
+            if (victoryRel?.Asset is { Sha256: not null } va && Updater.UpdatableVictory() is { } exe)
+            {
+                if (Updater.Sha256Of(exe) == va.Sha256)
+                {
+                    // The same file as that release: remember where it came from.
+                    if (prefs.VictoryTag != victoryRel.Tag) { prefs.VictoryTag = victoryRel.Tag; prefs.Save(); }
+                }
+                else victoryNew = string.CompareOrdinal(victoryRel.Tag, VictoryTagNow()) > 0;
+            }
+            launcherNew = Updater.LauncherUpdatable && launcherRel?.Asset != null
+                && Updater.LauncherVersion(launcherRel) is { } lv && lv > Updater.Current;
+            updChecked = DateTime.Now.ToString("HH:mm");
+            autoFailed = false;
+            if (asked && !victoryNew && !launcherNew && updError == null) Toast("Everything is up to date.", "good");
+        }
+        finally
+        {
+            updState = "idle";
+            updLock.Release();
+            Post(UpdateInfo());
+        }
+        if (prefs.AutoUpdate && (victoryNew || launcherNew) && !GameBusy) await ApplyUpdates(false);
+    }
+
+    bool GameBusy => runner.Busy || Runner.AnyVictory();
+
+    async Task ApplyUpdates(bool asked)
+    {
+        if (GameBusy) { if (asked) Toast("Close the game first: nothing is replaced while it runs.", "bad"); return; }
+        if (!await updLock.WaitAsync(0)) return;
+        bool restart = false;
+        try
+        {
+            updState = "installing"; updError = null;
+            void Say(string s) { updNote = s; Post(UpdateInfo()); }
+            if (victoryNew && victoryRel != null && Updater.UpdatableVictory() is { } exe)
+            {
+                await Updater.InstallVictory(victoryRel, exe, Say);
+                prefs.VictoryTag = victoryRel.Tag; prefs.Save();
+                victoryNew = false;
+                Post(Build());
+                Toast($"victory.exe updated to {victoryRel.Tag}. A new version rebuilds its shader cache: a preload helps.", "good");
+            }
+            if (launcherNew && launcherRel != null)
+            {
+                await Updater.InstallLauncher(launcherRel, Say);
+                restart = true;
+            }
+        }
+        catch (Exception e)
+        {
+            updError = e.Message;
+            autoFailed = true;
+            Toast("Update failed: " + e.Message, "bad");
+        }
+        finally
+        {
+            updState = "idle"; updNote = null;
+            updLock.Release();
+            Post(UpdateInfo());
+        }
+        // The new launcher waits for this one to close.
+        if (restart) form.BeginInvoke(() => Application.Exit());
     }
 
     void Post(JsonObject o) => form.Post(o.ToJsonString());
@@ -61,6 +176,9 @@ sealed class Bridge : IDisposable
         Post(o);
         if (wasRunning && !running) SendLast();
         wasRunning = running;
+        // An update that waited for the game installs once it has closed.
+        if (prefs.AutoUpdate && !autoFailed && (victoryNew || launcherNew) && updState == "idle" && !GameBusy)
+            _ = ApplyUpdates(false);
     }
 
     void SendLast()
@@ -102,7 +220,14 @@ sealed class Bridge : IDisposable
                     Post(Build());
                     Task.Run(() => Post(new JsonObject { ["type"] = "pc", ["pc"] = Pc.Describe() }));
                     Task.Run(SendLast);
+                    Post(UpdateInfo());
                     Tick();
+                    return;
+                case "updCheck":
+                    _ = CheckUpdates(true);
+                    return;
+                case "updApply":
+                    _ = ApplyUpdates(true);
                     return;
                 case "win":
                     form.BeginInvoke(() => form.WindowCommand((string?)m["do"] ?? ""));
@@ -137,8 +262,10 @@ sealed class Bridge : IDisposable
                     if (m["extra"] is JsonNode e)
                         prefs.Extra = ((string?)e ?? "").Split('\n').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
                     if (m["closeOnPlay"] is JsonNode c) prefs.CloseOnPlay = (bool)c;
+                    if (m["autoUpdate"] is JsonNode au) { prefs.AutoUpdate = (bool)au; autoFailed = false; }
                     prefs.Save();
                     Post(new JsonObject { ["type"] = "prefs", ["prefs"] = prefs.ToJson() });
+                    Post(UpdateInfo());
                     return;
                 }
                 case "pickGame":
@@ -151,11 +278,12 @@ sealed class Bridge : IDisposable
                 case "play":
                 {
                     var preload = (bool?)m["preload"] ?? false;
-                    var err = runner.Start(prefs, preload);
+                    var quick = (bool?)m["quick"] ?? false;
+                    var err = runner.Start(prefs, preload, quick ? ["VICTORY_PRELOAD_QUICK=1"] : null);
                     if (err != null) Toast(err, "bad");
                     else
                     {
-                        Post(new JsonObject { ["type"] = "started", ["preload"] = preload });
+                        Post(new JsonObject { ["type"] = "started", ["preload"] = preload, ["quick"] = quick });
                         if (prefs.CloseOnPlay && !preload) form.BeginInvoke(() => form.WindowState = FormWindowState.Minimized);
                     }
                     return;
@@ -198,6 +326,7 @@ sealed class Bridge : IDisposable
             "sound" => "ms-settings:sound",
             "github" => "https://github.com/trustno1-coder/VIctory-NVIDIA",
             "author" => "https://github.com/asdaasdsaddf",
+            "releases" => $"https://github.com/{Updater.LauncherRepo}/releases",
             _ => null,
         };
         if (target == null) { Toast("It does not exist yet.", null); return; }
@@ -207,7 +336,7 @@ sealed class Bridge : IDisposable
             Process.Start(new ProcessStartInfo("notepad.exe", $"\"{target}\"") { UseShellExecute = true });
             return;
         }
-        if (what is "github" or "sound") { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); return; }
+        if (what is "github" or "sound" or "author" or "releases") { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); return; }
         if (!Directory.Exists(target)) { Toast("It does not exist yet: " + target, null); return; }
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{target}\"") { UseShellExecute = true });
     }
@@ -217,6 +346,7 @@ sealed class Bridge : IDisposable
     public void Dispose()
     {
         ticker.Dispose();
+        updTimer.Dispose();
         runner.Dispose();
     }
 }

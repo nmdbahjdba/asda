@@ -6,7 +6,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const host = window.chrome && window.chrome.webview;
 const demo = !host;
 
-const state = { catalog: null, values: {}, prefs: {}, build: {}, pc: {}, running: false, busy: false, live: null, last: null, section: "picture", query: "" };
+const state = { catalog: null, values: {}, prefs: {}, build: {}, pc: {}, running: false, busy: false, live: null, last: null, section: "picture", query: "", upd: null };
 
 function send(cmd, extra = {}) {
   const m = { cmd, ...extra };
@@ -90,6 +90,8 @@ function renderHome() {
   const gameOk = state.prefs.gameFound;
   play.disabled = state.busy || !gameOk || !state.build.release && state.prefs.build !== "diag";
   pre.disabled = play.disabled;
+  $("#quickBtn").disabled = play.disabled;
+  renderUpdPill();
   stop.hidden = !state.busy;
   eye.classList.toggle("busy", state.busy);
   eye.textContent = state.running ? "GAME RUNNING" : state.busy ? "STARTING…" : "READY TO PLAY";
@@ -238,6 +240,40 @@ function settingRow(it) {
   return row;
 }
 
+// ---------- updates ----------
+function updText(u) {
+  if (!u) return "";
+  const l = u.launcher || {}, v = u.victory || {};
+  const parts = [];
+  if (v.available) parts.push(`victory.exe ${v.latest}`);
+  if (l.available) parts.push(`launcher ${l.latest}`);
+  return parts.join(" + ");
+}
+function renderUpdPill() {
+  const pill = $("#updPill"), u = state.upd;
+  const what = updText(u);
+  pill.hidden = !u || (!what && u.state !== "installing");
+  if (pill.hidden) return;
+  pill.textContent = u.state === "installing" ? (u.note || "Updating…") : `Update: ${what}`;
+  pill.title = u.auto ? "Installs by itself as soon as the game is closed." : "Click to see the update in Settings › Launcher.";
+}
+function updateRow(row, btn, field) {
+  const u = state.upd || { launcher: {}, victory: {} };
+  const l = u.launcher || {}, v = u.victory || {};
+  const lines = document.createElement("div"); lines.className = "updlines";
+  const line = (html) => { const d = document.createElement("div"); d.innerHTML = html; lines.append(d); };
+  line(`Launcher <b>${l.current || "?"}</b>` + (l.available ? ` → <b class="ok">${l.latest}</b>` : l.latest ? " (up to date)" : "") +
+    (l.updatable ? "" : ' <span class="dim">· runs from the source, update it by building</span>'));
+  line(`victory.exe <b>${v.current || "unknown"}</b>` + (v.available ? ` → <b class="ok">${v.latest}</b>` : v.latest ? ` (latest: ${v.latest})` : "") +
+    (v.updatable ? "" : ' <span class="dim">· built from the source, update it by building</span>'));
+  line(`<span class="dim">${u.state === "checking" ? "Checking…" : u.state === "installing" ? (u.note || "Installing…") : u.checked ? "Checked at " + u.checked : "Not checked yet"}${u.error ? ' · <span class="warn">' + u.error + "</span>" : ""}</span>`);
+  const tg = document.createElement("button"); tg.className = "toggle" + (u.auto ? " on" : ""); tg.title = "Update automatically";
+  tg.onclick = () => send("prefs", { autoUpdate: !u.auto });
+  const any = l.available || v.available;
+  row("Updates", "The launcher looks for new releases at start and every 6 hours: victory.exe from trustno1-coder's VIctory-NVIDIA, the launcher from its own GitHub. Downloads are checked against their SHA-256, and nothing is replaced while the game runs. The switch installs them by itself.",
+    field(lines, btn("Check now", () => send("updCheck")), any ? btn("Update now", () => send("updApply"), "ghost sm primary") : btn("Releases", () => send("open", { what: "releases" })), tg));
+}
+
 function launcherRows() {
   const out = [];
   const row = (label, desc, control) => {
@@ -269,6 +305,8 @@ function launcherRows() {
   ta.placeholder = "VICTORY_NAME=value\n(one per line)"; ta.value = state.prefs.extra || "";
   ta.onchange = () => send("prefs", { extra: ta.value });
   row("Extra options", "Emulator settings that are not in the lists, passed as <code>--set</code> to <code>victory play</code>. For people who know what they are changing.", ta);
+
+  updateRow(row, btn, field);
 
   row("DLSS files", state.build.dlss ? `Found in ${state.build.dlss}.` : "Not found. The button downloads them from NVIDIA (official GitHub, ~70 MB).",
     field(btn(state.build.dlss ? "Download again" : "Download DLSS", () => send("tool", { what: "get-dlss" }))));
@@ -347,13 +385,14 @@ function onMessage(m) {
     case "build": state.build = m; render(); break;
     case "pc": state.pc = m.pc || {}; render(); break;
     case "last": state.last = m.session; render(); break;
+    case "update": state.upd = m; renderUpdPill(); if ($("#v-settings").classList.contains("on") && state.section === "launcher" && !state.query) renderSettings(); break;
     case "state":
       state.running = m.running; state.busy = m.busy; state.live = m.live || null;
       if (!state.busy) closeAsked = 0;
       $("#stopBtn").textContent = closeAsked && Date.now() - closeAsked > 8000 ? "Force close" : "Close the game";
       renderHome();
       break;
-    case "started": toast(m.preload ? "Preloading shaders; the game starts right after." : "Starting the game…", "good"); break;
+    case "started": toast(m.preload ? (m.quick ? "Quick preload; the game starts right after." : "Full preload; the game starts right after.") : "Starting the game…", "good"); break;
     case "ended": if (m.code && m.code !== 0) toast(`victory.exe exited with code ${m.code}. See the Output tab.`, "bad"); break;
     case "out": appendOut(m.lines || []); break;
     case "toast": toast(m.text, m.kind); break;
@@ -372,6 +411,8 @@ $$("[data-win]").forEach(b => b.onclick = () => send("win", { do: b.dataset.win 
 document.addEventListener("click", e => { const o = e.target.closest("[data-open]"); if (o) send("open", { what: o.dataset.open }); });
 $("#playBtn").onclick = () => send("play", { preload: false });
 $("#preloadBtn").onclick = () => send("play", { preload: true });
+$("#quickBtn").onclick = () => send("play", { preload: true, quick: true });
+$("#updPill").onclick = () => { state.section = "launcher"; state.query = ""; show("settings"); };
 $("#stopBtn").onclick = () => {
   const force = closeAsked && Date.now() - closeAsked > 8000;
   if (force && !confirm("Force it closed? Anything not saved in the game is lost.")) return;
@@ -393,6 +434,7 @@ function demoAnswer(m) {
       onMessage({ type: "settings", values: { VICTORY_MENU_DLSS: "balanced", VICTORY_MENU_FRAMEGEN: "3", VICTORY_MENU_FPS: "120", VICTORY_MENU_FG_TYPE: "dlss", VICTORY_MENU_CONSOLE: "series-x" } });
       onMessage({ type: "prefs", prefs: { gameExe: "D:\\Games\\GTA VI\\game_scarlett_master.exe", gameFound: true, build: "release", extra: "", closeOnPlay: false } });
       onMessage({ type: "build", release: "2026-11-28 12:47", diag: null, dlss: "C:\\VIctory-NVIDIA\\nvidia-sdk\\Streamline\\bin\\x64", repo: "C:\\VIctory-NVIDIA" });
+      onMessage({ type: "update", state: "idle", auto: true, checked: "14:02", launcher: { current: "1.1.0", latest: "1.1.0", available: false, updatable: true }, victory: { current: "v2026.11.28.03", latest: "v2026.11.28.03", available: false, updatable: true } });
       onMessage({ type: "pc", pc: { gpu: "NVIDIA GeForce RTX 5070", vramGb: 12, cpu: "AMD Ryzen 5 5600 6-Core Processor", threads: 12, ramGb: 40, audio: "Speakers (Realtek)" } });
       onMessage({ type: "last", session: { console: "series-x", dlss: "performance", framegen: "3", median: 11.2, low: 7.6, high: 13.4, draws: 8400, fgRatio: 3, card: 47, when: "Nov 28, 13:40", points: pts } });
       onMessage({ type: "state", running: true, busy: true, live: { console: "series-x", dlss: "balanced", fgRatio: 3, card: 52, now: { fps: 11.8, ms: 84, draws: 8120, dropped: 190, making: 0 }, points: pts.slice(-60) } });
