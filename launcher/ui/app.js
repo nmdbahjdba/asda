@@ -270,7 +270,7 @@ function updateRow(row, btn, field) {
   const tg = document.createElement("button"); tg.className = "toggle" + (u.auto ? " on" : ""); tg.title = "Update automatically";
   tg.onclick = () => send("prefs", { autoUpdate: !u.auto });
   const any = l.available || v.available;
-  row("Updates", "The launcher looks for new releases at start and every 6 hours: victory.exe from trustno1-coder's VIctory-NVIDIA, the launcher from its own GitHub. Downloads are checked against their SHA-256, and nothing is replaced while the game runs. The switch installs them by itself.",
+  row("Updates", "The launcher looks for new releases at start and every 6 hours: victory.exe and the launcher both from this fork's releases (victory.exe built on trustno1-coder's VIctory-NVIDIA, with this fork's F1 menu, stats panel and full screen). Downloads are checked against their SHA-256, and nothing is replaced while the game runs. The switch installs them by itself.",
     field(lines, btn("Check now", () => send("updCheck")), any ? btn("Update now", () => send("updApply"), "ghost sm primary") : btn("Releases", () => send("open", { what: "releases" })), tg));
 }
 

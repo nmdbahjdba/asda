@@ -85,7 +85,7 @@ sealed class Bridge : IDisposable
                     // The same file as that release: remember where it came from.
                     if (prefs.VictoryTag != victoryRel.Tag) { prefs.VictoryTag = victoryRel.Tag; prefs.Save(); }
                 }
-                else victoryNew = string.CompareOrdinal(victoryRel.Tag, VictoryTagNow()) > 0;
+                else victoryNew = Updater.VictoryNewer(victoryRel.Tag, VictoryTagNow());
             }
             launcherNew = Updater.LauncherUpdatable && launcherRel?.Asset != null
                 && Updater.LauncherVersion(launcherRel) is { } lv && lv > Updater.Current;
@@ -373,6 +373,7 @@ sealed class Bridge : IDisposable
             "game" => File.Exists(prefs.GameExe) ? Path.GetDirectoryName(prefs.GameExe) : null,
             "sound" => "ms-settings:sound",
             "github" => "https://github.com/trustno1-coder/VIctory-NVIDIA",
+            "fork" => "https://github.com/" + Updater.LauncherRepo,
             "author" => "https://github.com/asdaasdsaddf",
             "releases" => $"https://github.com/{Updater.LauncherRepo}/releases",
             _ => null,

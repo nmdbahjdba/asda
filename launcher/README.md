@@ -10,16 +10,25 @@ One window to set up and start the game without editing files:
 - **Settings:** every F1 menu option, each explained. The launcher writes the same
   `%LOCALAPPDATA%\victory\victory-settings.txt` the F1 menu uses, so both always show the same.
 - **Stats:** the last session (median, worst and best FPS, draws, card busy).
+- **Saves:** back up the game's save, switch between kept saves (loading one keeps the save it
+  replaces), rename, export to a zip and import one someone shared (Project Neptune VI's too).
 - **Output:** what `victory.exe` writes while it runs.
 
 - **Quick preload / Full preload:** quick builds only the pipelines your earlier runs used while
   loading (minutes); full builds every one the game ever made (can take an hour on a new build).
 - **Updates by itself:** at start and every 6 hours it looks for a newer `victory.exe`
-  (trustno1-coder's releases) and a newer launcher (this fork's `launcher-v*` releases), checks each
+  and a newer launcher, both from this fork's `launcher-v*` releases (`victory.exe` built here on
+  trustno1-coder's VIctory-NVIDIA), checks each
   download's SHA-256 and installs it once the game is closed. Settings › Launcher › Updates has the
   switch and a "Check now" button.
 
-The in-game F1 menu is in colour too (title band, picked row, values, notes).
+In the game:
+
+- The F1 menu is in colour (title band, picked row, values, notes).
+- The F3 stats panel is a card: large coloured FPS, frame generation, a graph of the last half
+  minute, bars for GPU, VRAM and RAM.
+- Fullscreen keeps the picture's shape on an ultrawide (21:9) screen, with black bars at the sides;
+  "Fullscreen: stretch to fill" fills the screen instead.
 
 ## Using a release
 

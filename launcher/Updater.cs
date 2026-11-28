@@ -1,5 +1,6 @@
 // Updates from GitHub releases, checked at start and every few hours:
-//  - victory.exe from trustno1-coder/VIctory-NVIDIA (its latest release's `victory.exe`);
+//  - victory.exe from this fork's `launcher-v<version>` releases (their `victory.exe`: built from this
+//    fork, on trustno1-coder/VIctory-NVIDIA, with the F1 menu, the stats panel and full screen of this fork);
 //  - the launcher itself from asdaasdsaddf/VIctory-NVIDIA (a `launcher-v<version>` release's zip).
 // Every download is checked against the SHA-256 GitHub (or the release notes) gives for it before it
 // is used, and nothing is replaced while the game runs. A launcher or victory.exe that runs from the
@@ -20,7 +21,8 @@ sealed record Release(string Tag, string Page, Asset? Asset);
 static partial class Updater
 {
     public const string LauncherRepo = "asdaasdsaddf/VIctory-NVIDIA";
-    public const string VictoryRepo = "trustno1-coder/VIctory-NVIDIA";
+    /// Where victory.exe comes from: this fork's builds, attached to its launcher releases.
+    public const string VictoryRepo = LauncherRepo;
 
     static readonly HttpClient Http = MakeClient();
 
@@ -75,7 +77,18 @@ static partial class Updater
     }
 
     public static Task<Release?> LatestVictory() =>
-        Latest(VictoryRepo, t => t.StartsWith('v'), f => f.Equals("victory.exe", StringComparison.OrdinalIgnoreCase));
+        Latest(VictoryRepo, t => t.StartsWith("launcher-v"), f => f.Equals("victory.exe", StringComparison.OrdinalIgnoreCase));
+
+    /// Whether the victory.exe of release `latest` is newer than the one from `current` (a release tag;
+    /// one of trustno1-coder's `v...` tags, or none, is older than any of this fork's builds).
+    public static bool VictoryNewer(string latest, string current)
+    {
+        static Version? Of(string tag) =>
+            tag.StartsWith("launcher-v") && Version.TryParse(tag["launcher-v".Length..], out var v) ? v : null;
+        var l = Of(latest);
+        if (l == null) return false;
+        return Of(current) is not { } c || l > c;
+    }
 
     public static Task<Release?> LatestLauncher() =>
         Latest(LauncherRepo, t => t.StartsWith("launcher-v"), f => f.StartsWith("VIctoryLauncher", StringComparison.OrdinalIgnoreCase) && f.EndsWith(".zip"));
