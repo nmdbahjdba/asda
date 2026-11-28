@@ -105,21 +105,146 @@ pub(super) fn enabled(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|v| v == "1")
 }
 
+/// Full screen without a border, on the monitor the window opened on. The
+/// picture keeps its shape: on a screen of another shape (an ultrawide 21:9
+/// one, for the console's 16:9) the window is the largest of the picture's
+/// shape that fits, in the middle, over a black window that fills the rest
+/// of the screen. `VICTORY_FULLSCREEN_STRETCH=1` fills the screen instead
+/// (the picture stretched); `VICTORY_FULLSCREEN_RES=WxH` gives the window's
+/// size, in the screen's upper left corner, as before.
 fn fullscreen(hwnd: HWND) {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow};
     if !enabled("VICTORY_FULLSCREEN") {
         return;
     }
-    // SAFETY: this thread owns the newly created top-level window.
+    // SAFETY: this thread owns the newly created top-level window; sized
+    // structures for the queries.
     unsafe {
-        let (width, height) = std::env::var("VICTORY_FULLSCREEN_RES")
-            .ok().as_deref().and_then(parse_window_limit)
-            .unwrap_or_else(|| (wm::GetSystemMetrics(wm::SM_CXSCREEN), wm::GetSystemMetrics(wm::SM_CYSCREEN)));
+        let mut screen = RECT {
+            left: 0,
+            top: 0,
+            right: wm::GetSystemMetrics(wm::SM_CXSCREEN),
+            bottom: wm::GetSystemMetrics(wm::SM_CYSCREEN),
+        };
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..std::mem::zeroed() };
+        if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mut info) != 0 {
+            screen = info.rcMonitor;
+        }
+        let mut client = RECT::default();
+        let picture = (wm::GetClientRect(hwnd, &mut client) != 0)
+            .then(|| (client.right - client.left, client.bottom - client.top));
+        let (x, y, width, height) = match std::env::var("VICTORY_FULLSCREEN_RES").ok().as_deref().and_then(parse_window_limit) {
+            Some((width, height)) => (screen.left, screen.top, width, height),
+            None if enabled("VICTORY_FULLSCREEN_STRETCH") => {
+                (screen.left, screen.top, screen.right - screen.left, screen.bottom - screen.top)
+            }
+            None => letterbox(&screen, picture),
+        };
         let style = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
         let ex = wm::GetWindowLongW(hwnd, wm::GWL_EXSTYLE) as u32;
         wm::SetWindowLongW(hwnd, wm::GWL_STYLE, ((style & !wm::WS_OVERLAPPEDWINDOW) | wm::WS_POPUP) as i32);
         wm::SetWindowLongW(hwnd, wm::GWL_EXSTYLE, (ex & !(wm::WS_EX_CLIENTEDGE | wm::WS_EX_WINDOWEDGE | wm::WS_EX_DLGMODALFRAME | wm::WS_EX_STATICEDGE)) as i32);
-        wm::SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, width, height,
+        let covers = (x, y, width, height) == (screen.left, screen.top, screen.right - screen.left, screen.bottom - screen.top);
+        if !covers && std::env::var_os("VICTORY_FULLSCREEN_RES").is_none() {
+            backdrop(hwnd, &screen);
+        }
+        wm::SetWindowPos(hwnd, std::ptr::null_mut(), x, y, width, height,
             wm::SWP_FRAMECHANGED | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
+        tracing::info!(?picture, window = ?(x, y, width, height), screen = ?(screen.left, screen.top, screen.right, screen.bottom),
+            "full screen (VICTORY_FULLSCREEN_STRETCH=1 fills the screen)");
+    }
+}
+
+/// Where a picture of `picture`'s shape goes on `screen`: the largest of its
+/// shape that fits, in the middle; the whole screen when the shapes are
+/// within 1% of each other or the picture's size is unknown.
+fn letterbox(screen: &RECT, picture: Option<(i32, i32)>) -> (i32, i32, i32, i32) {
+    let (sw, sh) = (screen.right - screen.left, screen.bottom - screen.top);
+    let whole = (screen.left, screen.top, sw, sh);
+    let Some((pw, ph)) = picture.filter(|&(w, h)| w > 0 && h > 0) else { return whole };
+    if sw <= 0 || sh <= 0 {
+        return whole;
+    }
+    let scale = f64::min(f64::from(sw) / f64::from(pw), f64::from(sh) / f64::from(ph));
+    let (w, h) = ((f64::from(pw) * scale).round() as i32, (f64::from(ph) * scale).round() as i32);
+    if f64::from(sw - w) <= f64::from(sw) * 0.01 && f64::from(sh - h) <= f64::from(sh) * 0.01 {
+        return whole;
+    }
+    (screen.left + (sw - w) / 2, screen.top + (sh - h) / 2, w, h)
+}
+
+/// The black window behind a full screen picture narrower (or lower) than
+/// its screen, if any.
+static BACKDROP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Puts a black window over `screen` and makes it the owner of `hwnd`, so
+/// that the title's window always stays in front of it, and both come and go
+/// together with Alt+Tab. It never takes the focus nor shows on the taskbar;
+/// the title's window keeps its button there.
+fn backdrop(hwnd: HWND, screen: &RECT) {
+    use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    const CLASS: PCWSTR = w!("victory.backdrop");
+    // SAFETY: a class of the default procedure, and a window of it on this
+    // thread, which pumps the title's messages.
+    unsafe {
+        let instance = GetModuleHandleW(std::ptr::null());
+        let class = wm::WNDCLASSW {
+            lpfnWndProc: Some(wm::DefWindowProcW),
+            hInstance: instance,
+            hbrBackground: GetStockObject(BLACK_BRUSH),
+            lpszClassName: CLASS,
+            ..std::mem::zeroed()
+        };
+        // (Already there from an earlier window: the error is ignored.)
+        wm::RegisterClassW(&class);
+        let back = wm::CreateWindowExW(
+            wm::WS_EX_NOACTIVATE | wm::WS_EX_TOOLWINDOW,
+            CLASS,
+            w!("VIctory"),
+            wm::WS_POPUP | wm::WS_VISIBLE,
+            screen.left,
+            screen.top,
+            screen.right - screen.left,
+            screen.bottom - screen.top,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            instance,
+            std::ptr::null(),
+        );
+        if back.is_null() {
+            tracing::warn!("full screen: no black window behind the picture; the desktop shows beside it");
+            return;
+        }
+        let ex = wm::GetWindowLongW(hwnd, wm::GWL_EXSTYLE) as u32;
+        wm::SetWindowLongW(hwnd, wm::GWL_EXSTYLE, (ex | wm::WS_EX_APPWINDOW) as i32);
+        wm::SetWindowLongPtrW(hwnd, wm::GWLP_HWNDPARENT, back as isize);
+        BACKDROP.store(back as usize, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The black window follows the title's: hidden while it is minimized, gone
+/// with it.
+fn follow_backdrop(message: u32, wparam: WPARAM) {
+    let back = BACKDROP.load(std::sync::atomic::Ordering::Relaxed) as HWND;
+    if back.is_null() {
+        return;
+    }
+    // SAFETY: our own window, on its thread.
+    unsafe {
+        match message {
+            wm::WM_SIZE if wparam == wm::SIZE_MINIMIZED as usize => {
+                wm::ShowWindow(back, wm::SW_HIDE);
+            }
+            wm::WM_SIZE => {
+                wm::ShowWindow(back, wm::SW_SHOWNOACTIVATE);
+            }
+            wm::WM_NCDESTROY => {
+                BACKDROP.store(0, std::sync::atomic::Ordering::Relaxed);
+                wm::DestroyWindow(back);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -157,7 +282,7 @@ fn capture_mouse(hwnd: HWND, active: bool) {
     let mut state = MOUSE_CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: runs on the window thread; local geometry, balanced cursor count.
     unsafe {
-        if active && !wm::GetParent(hwnd).is_null() { return; }
+        if active && wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32 & wm::WS_CHILD != 0 { return; }
         let active = active && wm::GetForegroundWindow() == hwnd && wm::IsIconic(hwnd) == 0;
         if !active {
             if state.window == hwnd as usize {
@@ -377,6 +502,11 @@ extern "system" fn window_proc(
     }
     if message == wm::WM_SETFOCUS {
         english_input();
+    }
+    if matches!(message, wm::WM_SIZE | wm::WM_NCDESTROY)
+        && unsafe { wm::GetWindowLongW(hwnd, wm::GWL_STYLE) } as u32 & wm::WS_CHILD == 0
+    {
+        follow_backdrop(message, wparam);
     }
     match message {
         wm::WM_KILLFOCUS | wm::WM_NCDESTROY => capture_mouse(hwnd, false),
@@ -772,5 +902,39 @@ mod tests {
         }
         let seen = COMMANDS.with(|c| c.borrow().clone());
         assert_eq!(seen, [wm::SC_MINIMIZE as usize]);
+    }
+}
+
+#[cfg(test)]
+mod letterbox_tests {
+    use super::{RECT, letterbox};
+
+    fn screen(right: i32, bottom: i32) -> RECT {
+        RECT { left: 0, top: 0, right, bottom }
+    }
+
+    /// The console's 16:9 picture on a 21:9 screen: as tall as the screen, in the middle.
+    #[test]
+    fn a_wide_screen_gets_bars_at_the_sides() {
+        assert_eq!(letterbox(&screen(3440, 1440), Some((2560, 1440))), (440, 0, 2560, 1440));
+        assert_eq!(letterbox(&screen(2560, 1080), Some((1920, 1080))), (320, 0, 1920, 1080));
+    }
+
+    #[test]
+    fn a_screen_of_the_pictures_shape_is_filled() {
+        assert_eq!(letterbox(&screen(1920, 1080), Some((2560, 1440))), (0, 0, 1920, 1080));
+        assert_eq!(letterbox(&screen(1366, 768), Some((1280, 720))), (0, 0, 1366, 768));
+    }
+
+    #[test]
+    fn a_taller_screen_gets_bars_above_and_below() {
+        assert_eq!(letterbox(&screen(1920, 1200), Some((1920, 1080))), (0, 60, 1920, 1080));
+    }
+
+    #[test]
+    fn an_unknown_picture_fills_the_screen() {
+        let second = RECT { left: 792, top: -1080, right: 2712, bottom: 0 };
+        assert_eq!(letterbox(&second, None), (792, -1080, 1920, 1080));
+        assert_eq!(letterbox(&second, Some((0, 0))), (792, -1080, 1920, 1080));
     }
 }

@@ -375,6 +375,56 @@ function toast(text, kind) {
   setTimeout(() => t.remove(), 5200);
 }
 
+// ---------- saves ----------
+const sizeText = b => b >= 1 << 20 ? (b / (1 << 20)).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
+function renderSaves() {
+  const sv = state.saves;
+  if (!sv) return;
+  const live = sv.live || {};
+  $("#liveSave").textContent = live.exists ? "Changed " + (live.changed || "?") : "No save yet";
+  $("#liveSaveS").textContent = live.exists ? `${live.files} files · ${sizeText(live.bytes)}` : "Play once and save in the game.";
+  const list = $("#saveList");
+  list.innerHTML = "";
+  if (!sv.kept.length) {
+    const e = document.createElement("div");
+    e.className = "saveempty";
+    e.textContent = "No kept saves yet. Back up the game's save, or import a zip someone shared.";
+    list.append(e);
+    return;
+  }
+  for (const k of sv.kept) {
+    const row = document.createElement("div");
+    row.className = "saveitem";
+    row.innerHTML = `<div class="ico"><svg viewBox="0 0 24 24"><path d="M5 3h11l3 3v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/></svg></div>
+      <div class="body"><div class="nm"></div><div class="meta"></div></div>
+      <div class="acts"><button class="ghost sm primary" data-a="load">Load</button><button class="ghost sm" data-a="rename">Rename</button><button class="ghost sm" data-a="export">Export</button><button class="ghost sm danger" data-a="delete">Delete</button></div>`;
+    $(".nm", row).textContent = k.name;
+    $(".meta", row).textContent = [k.made, sizeText(k.bytes), k.note].filter(Boolean).join(" · ");
+    $("[data-a=load]", row).onclick = () => {
+      if (state.running || state.busy) { toast("Close the game first: it writes its save while it runs.", "bad"); return; }
+      if (confirm(`Load "${k.name}"? The game's current save is kept as a copy first.`)) send("saveLoad", { id: k.id });
+    };
+    $("[data-a=rename]", row).onclick = () => {
+      const nm = $(".nm", row);
+      const input = document.createElement("input");
+      input.value = k.name; input.maxLength = 60;
+      nm.replaceChildren(input); input.focus(); input.select();
+      const done = ok => { if (ok && input.value.trim() && input.value.trim() !== k.name) send("saveRename", { id: k.id, name: input.value.trim() }); else nm.textContent = k.name; };
+      input.onkeydown = e => { if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); };
+      input.onblur = () => done(true);
+    };
+    $("[data-a=export]", row).onclick = () => send("saveExport", { id: k.id, name: k.name });
+    $("[data-a=delete]", row).onclick = () => { if (confirm(`Delete "${k.name}"? It goes to the Recycle Bin.`)) send("saveDelete", { id: k.id }); };
+    list.append(row);
+  }
+}
+$("#backupForm").onsubmit = e => {
+  e.preventDefault();
+  send("saveBackup", { name: $("#backupName").value });
+  $("#backupName").value = "";
+};
+$("#saveImport").onclick = () => send("saveImport");
+
 // ---------- messages ----------
 let closeAsked = 0;
 function onMessage(m) {
@@ -396,6 +446,7 @@ function onMessage(m) {
     case "ended": if (m.code && m.code !== 0) toast(`victory.exe exited with code ${m.code}. See the Output tab.`, "bad"); break;
     case "out": appendOut(m.lines || []); break;
     case "toast": toast(m.text, m.kind); break;
+    case "saves": state.saves = m; renderSaves(); break;
   }
 }
 
@@ -404,6 +455,7 @@ function show(view) {
   $$(".nav").forEach(b => b.classList.toggle("on", b.dataset.view === view));
   $$(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
   if (view === "console") $("#outDot").hidden = true;
+  if (view === "saves") send("saves");
   render();
 }
 $$(".nav").forEach(b => b.onclick = () => show(b.dataset.view));
@@ -442,6 +494,9 @@ function demoAnswer(m) {
     });
   } else if (m.cmd === "set") { /* kept in state already */ }
   else if (m.cmd === "prefs") { Object.assign(state.prefs, m); render(); }
+  else if (m.cmd === "saves") at(() => onMessage({ type: "saves", live: { exists: true, files: 28, bytes: 1250000, changed: "2026-11-28 16:40" }, kept: [
+    { id: "a", name: "Mandy Save", note: "Imported from Mandy Save.zip", made: "2026-11-28 16:02", bytes: 1180000, files: 26 },
+    { id: "b", name: "Before the heist", note: "", made: "2026-11-27 22:15", bytes: 1100000, files: 24 } ] }));
   else toast(`(demo) ${m.cmd}`, null);
 }
 

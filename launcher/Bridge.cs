@@ -306,6 +306,53 @@ sealed class Bridge : IDisposable
                     Post(Build());
                     Task.Run(SendLast);
                     return;
+                case "saves":
+                    Task.Run(() => Post(Saves.Describe()));
+                    return;
+                case "saveBackup":
+                {
+                    var name = Saves.Backup((string?)m["name"]);
+                    Toast($"Backed up as \"{name}\".", "good");
+                    Post(Saves.Describe());
+                    return;
+                }
+                case "saveLoad":
+                {
+                    if (GameBusy) { Toast("Close the game first: it writes its save while it runs.", "bad"); return; }
+                    var name = Saves.Load((string?)m["id"] ?? "");
+                    Toast($"\"{name}\" is the game's save now. The one before it was kept.", "good");
+                    Post(Saves.Describe());
+                    return;
+                }
+                case "saveRename":
+                    Saves.Rename((string?)m["id"] ?? "", (string?)m["name"]);
+                    Post(Saves.Describe());
+                    return;
+                case "saveDelete":
+                {
+                    var name = Saves.Delete((string?)m["id"] ?? "");
+                    Toast($"\"{name}\" went to the Recycle Bin.", null);
+                    Post(Saves.Describe());
+                    return;
+                }
+                case "saveExport":
+                {
+                    var id = (string?)m["id"] ?? "";
+                    var zip = form.PickSaveFile("Export the save", "Zip (*.zip)|*.zip", ((string?)m["name"] ?? "VIctory save") + ".zip");
+                    if (zip == null) return;
+                    Saves.Export(id, zip);
+                    Toast("Exported: " + Path.GetFileName(zip), "good");
+                    return;
+                }
+                case "saveImport":
+                {
+                    var zip = form.PickFile("Import a save (zip)", "Zip (*.zip)|*.zip");
+                    if (zip == null) return;
+                    var name = Saves.Import(zip);
+                    Toast($"Imported \"{name}\". Press Load to play it.", "good");
+                    Post(Saves.Describe());
+                    return;
+                }
             }
         }
         catch (Exception e) { Toast(e.Message, "bad"); }
@@ -320,6 +367,7 @@ sealed class Bridge : IDisposable
             "settings" => Paths.SettingsFile,
             "bindings" => Paths.Bindings,
             "saves" => Paths.SaveData,
+            "kept" => Directory.CreateDirectory(Saves.Kept).FullName,
             "repo" => Paths.Repo,
             "log" => Stats.NewestLog(),
             "game" => File.Exists(prefs.GameExe) ? Path.GetDirectoryName(prefs.GameExe) : null,

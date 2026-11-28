@@ -49,7 +49,9 @@
     {
       "id": "input", "title": "Screen and controls", "icon": "gamepad",
       "items": [
-        { "key": "VICTORY_FULLSCREEN", "label": "Fullscreen (borderless)", "desc": "The game's window fills the whole screen, with no border.",
+        { "key": "VICTORY_FULLSCREEN", "label": "Fullscreen (borderless)", "desc": "The game's window fills the whole screen, with no border. On an ultrawide (21:9) screen the 16:9 picture keeps its shape, with black bars at the sides.",
+          "values": [["", "Off"], ["1", "On"]] },
+        { "key": "VICTORY_FULLSCREEN_STRETCH", "label": "Fullscreen: stretch to fill", "desc": "With fullscreen on a screen of another shape (ultrawide), stretch the picture over the whole screen instead of black bars. People look wider.",
           "values": [["", "Off"], ["1", "On"]] },
         { "key": "VICTORY_FPS_LINE", "label": "FPS in the corner", "desc": "Shows frames per second in the corner of the screen. Changes at once, with the game open.",
           "values": [["1", "On"], ["0", "Off"]], "live": true },

@@ -135,6 +135,18 @@ sealed class MainForm : Form
         return picked;
     }
 
+    public string? PickSaveFile(string title, string filter, string name)
+    {
+        string? picked = null;
+        void Show()
+        {
+            using var dialog = new SaveFileDialog { Title = title, Filter = filter, FileName = name, OverwritePrompt = true };
+            if (dialog.ShowDialog(this) == DialogResult.OK) picked = dialog.FileName;
+        }
+        if (InvokeRequired) Invoke(Show); else Show();
+        return picked;
+    }
+
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct NcCalcSizeParams { public Rect Rect0, Rect1, Rect2; public IntPtr Pos; }
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);

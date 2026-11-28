@@ -200,3 +200,18 @@ textarea.extra { width: 360px; min-height: 76px; background: rgba(0,0,0,.25); bo
 .ok { color: var(--accent2); }
 .ghost.primary { border-color: rgba(118,185,0,.55); color: var(--accent2); }
 .updlines { font-size: 12.5px; color: var(--text); margin-right: 6px; min-width: 260px; }
+
+/* ---------- saves ---------- */
+.savehead { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.saveform { display: flex; gap: 8px; align-items: center; }
+.saveform .search { width: 240px; }
+.savelist { display: grid; gap: 10px; margin-top: 14px; }
+.saveitem { display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; }
+.saveitem .ico { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: rgba(118,185,0,.12); color: var(--accent2); flex: none; }
+.saveitem .ico svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.saveitem .body { flex: 1; min-width: 0; }
+.saveitem .nm { font: 650 15px var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.saveitem .nm input { font: inherit; color: var(--text); background: rgba(255,255,255,.06); border: 1px solid var(--line2); border-radius: 8px; padding: 2px 8px; width: 100%; }
+.saveitem .meta { font-size: 12.5px; color: var(--dim); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.saveitem .acts { display: flex; gap: 6px; flex: none; }
+.saveempty { color: var(--dim); font-size: 13.5px; padding: 18px 4px; }
