@@ -851,12 +851,29 @@ pub(crate) enum Written {
     GpuTimestamp,
     /// The CPU's performance counter.
     SystemTimestamp,
+    /// The bytes title memory holds at this address then (a buffer copy put
+    /// behind the list, `crate::host::place::late_size_copy`).
+    From(u64),
 }
 
 impl Written {
-    /// Stores the low `bytes` (4 or 8) of the value at `at`.
+    /// Stores the low `bytes` (4 or 8) of the value at `at` (for
+    /// [`Written::From`], `bytes` bytes from there).
     pub(crate) fn write(self, at: *mut u8, bytes: usize) {
         let value = match self {
+            Written::From(src) => {
+                // As a copy at submission is done (`Step::Copy`): pages that
+                // are not there are skipped, written pages are told.
+                #[cfg(windows)]
+                crate::host::copy_mapped(at, src as *const u8, bytes, true);
+                // SAFETY: without a host GPU nothing else maps title memory;
+                // both ranges were checked against their buffers when recorded.
+                #[cfg(not(windows))]
+                unsafe {
+                    std::ptr::copy(src as *const u8, at, bytes)
+                };
+                return;
+            }
             Written::Value(v) => v,
             Written::GpuTimestamp => {
                 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -880,6 +897,8 @@ impl Written {
             #[cfg(windows)]
             windows_sys::Win32::System::Threading::WakeByAddressAll(at.cast());
         }
+        // A fence's value: the events waiting for it are set.
+        crate::fence::written(at as usize, bytes);
     }
 }
 
@@ -925,6 +944,12 @@ static FRAMES: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(feature = "diagnostics")]
 pub(crate) fn presented() -> u64 {
+    FRAMES.load(Ordering::Relaxed)
+}
+
+/// The frame a list recorded now will be presented with. Used to lease movie
+/// frame generation off in presents, not wall-clock milliseconds.
+pub(crate) fn frame_count() -> u64 {
     FRAMES.load(Ordering::Relaxed)
 }
 
@@ -1044,11 +1069,15 @@ extern "system" fn present(
             .filter(|&over_res| base_res != Some(over_res))
             .and_then(take_copy);
         let resource = texture.as_ref().map_or(0, |t| t.0);
+        // The movie class belongs to this title frame. Decide it here, before
+        // the async line can separate the present from the plane upload that
+        // caused it, and carry the answer with the present.
+        let video = crate::streamline::take_movie_plane(frame);
         behind::present(
             this,
             texture.map(|(_, copy, state)| (copy, state)),
             overlay.map(|(_, copy, state)| (copy, state)),
-            Shown { frame, resource },
+            Shown { frame, resource, video },
         );
         called.end();
         #[cfg(feature = "diagnostics")]
@@ -1080,11 +1109,12 @@ extern "system" fn present(
                     (over_res, over_tex, over_state)
                 })
             });
+        let video = crate::streamline::take_movie_plane(frame);
         show_planes(
             texture,
             state,
             overlay.as_ref().map(|(_, tex, st)| (*tex, *st)),
-            Shown { frame, resource: resource as usize },
+            Shown { frame, resource: resource as usize, video },
         );
         crate::resource::host_transition(resource, state);
         if let Some((over_res, _, over_state)) = overlay {
@@ -1112,12 +1142,14 @@ fn frame_ends() {
     });
 }
 
-/// The frame a present shows, and the title's resource it shows.
+/// The frame a present shows, the title's resource it shows, and whether
+/// that frame was classed as a movie at the title's Present.
 #[cfg(windows)]
 #[derive(Clone, Copy)]
 struct Shown {
     frame: u64,
     resource: usize,
+    video: bool,
 }
 
 /// Shows `texture` (with optional `overlay` plane blended over it) in our window.
@@ -1131,7 +1163,7 @@ fn show_planes(
     let Some(host) = crate::host::host() else {
         return;
     };
-    let shown = host.present_planes(texture, state, overlay, what.frame);
+    let shown = host.present_planes(texture, state, overlay, what.frame, what.video);
     #[cfg(feature = "diagnostics")]
     blinks(what.frame, what.resource as This, state, shown);
     #[cfg(not(feature = "diagnostics"))]
@@ -1452,6 +1484,14 @@ mod tests {
         assert_eq!(as_loaded(5_000_000, end, 4_000_000) - as_loaded(5_000_000, start, 4_000_000), 4_000_000);
         assert_eq!(as_loaded(5_000_000, start, 0), 5_000_000);
         assert_eq!(as_loaded(5, start, 100), 1);
+    }
+
+    #[test]
+    fn a_copy_behind_the_list_takes_its_source() {
+        let src = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let mut dst = [0u8; 8];
+        Written::From(src.as_ptr() as u64).write(dst.as_mut_ptr(), 8);
+        assert_eq!(dst, src);
     }
 
     #[test]
