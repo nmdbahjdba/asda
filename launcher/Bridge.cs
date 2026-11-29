@@ -119,6 +119,7 @@ sealed class Bridge : IDisposable
                 prefs.VictoryTag = victoryRel.Tag; prefs.Save();
                 victoryNew = false;
                 Post(Build());
+                SendCache();
                 Toast($"victory.exe updated to {victoryRel.Tag}. A new version rebuilds its shader cache: a preload helps.", "good");
             }
             if (launcherNew && launcherRel != null)
@@ -149,7 +150,43 @@ sealed class Bridge : IDisposable
     void Out(string text, string? kind)
     {
         lock (outLock) pending.Add(new JsonObject { ["text"] = text, ["kind"] = kind });
+        // A preload that finished: what runs before it said about the cache no longer holds.
+        if (text.StartsWith("Shaders preloaded in"))
+        {
+            lock (prefsLock) { prefs.PreloadedAt = DateTime.UtcNow; prefs.Save(); }
+            SendCache();
+        }
     }
+
+    readonly object prefsLock = new();
+
+    /// Whether the shader and pipeline cache suits this victory.exe, as the newest run since it
+    /// (and since the last preload) found it: "cold" (a preload is due), "warm", or "unknown".
+    void SendCache() => Task.Run(() =>
+    {
+        var o = new JsonObject { ["type"] = "cache", ["state"] = "unknown" };
+        try
+        {
+            var exe = Paths.VictoryExe(prefs.Build);
+            var since = exe != null ? File.GetLastWriteTimeUtc(exe) : DateTime.MinValue;
+            if (prefs.PreloadedAt > since) since = prefs.PreloadedAt;
+            o["newExe"] = exe != null && prefs.PreloadedAt != default && File.GetLastWriteTimeUtc(exe) > prefs.PreloadedAt;
+            var dir = new DirectoryInfo(Paths.Logs);
+            if (dir.Exists)
+                foreach (var f in dir.GetFiles("victory-nvidia-play-*.log").Where(f => f.LastWriteTimeUtc > since)
+                             .OrderByDescending(f => f.LastWriteTimeUtc).Take(4))
+                {
+                    var (verdict, hits, misses, world, making) = Stats.CacheVerdict(f.FullName);
+                    if (verdict == null) continue;
+                    o["state"] = verdict;
+                    o["hits"] = hits; o["misses"] = misses; o["world"] = world; o["making"] = Math.Round(making, 1);
+                    o["log"] = f.Name;
+                    break;
+                }
+        }
+        catch (Exception e) { o["error"] = e.Message; }
+        Post(o);
+    });
 
     void Flush()
     {
@@ -186,6 +223,7 @@ sealed class Bridge : IDisposable
         if (Stats.NewestLog() is { } log)
             Post(new JsonObject { ["type"] = "last", ["session"] = Stats.Session(log, 48L << 20) });
         SendRecent();
+        SendCache();
     }
 
     void SendRecent() => Post(new JsonObject { ["type"] = "recent", ["runs"] = Stats.Recent(8, Runner.GameRunning()) });
@@ -394,6 +432,8 @@ sealed class Bridge : IDisposable
             "log" => Stats.NewestLog(),
             "game" => File.Exists(prefs.GameExe) ? Path.GetDirectoryName(prefs.GameExe) : null,
             "sound" => "ms-settings:sound",
+            // Windows' Performance Options, where the page file (virtual memory) is set.
+            "pagefile" => Path.Combine(Environment.SystemDirectory, "SystemPropertiesPerformance.exe"),
             "github" => "https://github.com/trustno1-coder/VIctory-NVIDIA",
             "fork" => "https://github.com/" + Updater.LauncherRepo,
             "author" => "https://github.com/asdaasdsaddf",
@@ -407,7 +447,7 @@ sealed class Bridge : IDisposable
             Process.Start(new ProcessStartInfo("notepad.exe", $"\"{target}\"") { UseShellExecute = true });
             return;
         }
-        if (what is "github" or "sound" or "author" or "releases") { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); return; }
+        if (what is "github" or "sound" or "author" or "releases" or "pagefile") { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); return; }
         if (!Directory.Exists(target)) { Toast("It does not exist yet: " + target, null); return; }
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{target}\"") { UseShellExecute = true });
     }

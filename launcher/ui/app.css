@@ -295,3 +295,28 @@ textarea.extra { width: 360px; min-height: 76px; background: rgba(0,0,0,.25); bo
 .tag.end-running { color: var(--accent2); background: var(--accent-soft); }
 .tag.end-warmup, .tag.end-restarted { color: var(--blue); background: rgba(127,184,255,.12); }
 .tag.end-crashed, .tag.end-stopped { color: #FFB3B3; background: rgba(255,107,107,.12); }
+
+/* ---------- notes: what to know before Play (1.2.3) ---------- */
+.status.stale .sdot { background: var(--amber); box-shadow: 0 0 0 3px rgba(255,181,71,.18); }
+.status.stale .eyebrow { color: var(--amber); }
+.notes { display: grid; gap: 8px; }
+.notes.home { margin-top: 14px; }
+.notes[hidden] { display: none; }
+.mcard .notes { margin-top: 12px; }
+.note { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); font-size: 13px; line-height: 1.45; }
+.note > i { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--blue); }
+.note > span { flex: 1; color: var(--text); }
+.note > button { flex: none; white-space: nowrap; }
+.note.warn { border-color: rgba(255,181,71,.35); background: rgba(255,181,71,.06); }
+.note.warn > i { background: var(--amber); }
+.note.bad { border-color: rgba(255,107,107,.4); background: rgba(255,107,107,.07); }
+.note.bad > i { background: var(--red); }
+
+/* ---------- help ---------- */
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin-top: 10px; align-items: baseline; }
+.keys kbd { font: 700 12px var(--font); padding: 3px 9px; border-radius: 7px; border: 1px solid var(--line2); background: rgba(255,255,255,.06); color: var(--text); text-align: center; min-width: 34px; }
+.keys span { color: var(--dim); font-size: 13px; }
+.keys span b { color: var(--text); font-weight: 600; }
+.help h3 { font: 650 15px var(--display); margin: 0; }
+.help p { color: var(--dim); margin: 8px 0 0; font-size: 13px; line-height: 1.55; }
+.help p b { color: var(--text); font-weight: 600; }

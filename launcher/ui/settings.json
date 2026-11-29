@@ -92,7 +92,9 @@
         { "key": "VICTORY_SOFT_VIEWS", "label": "Soft views", "desc": "Avoids freezes on camera cuts in cutscenes.",
           "values": [["copies", "On"], ["", "Off"]] },
         { "key": "VICTORY_PORT_CONSTANTS", "label": "Constants in place", "desc": "Experimental: the constant heap read in place.",
-          "values": [["", "Off"], ["1", "On"]] }
+          "values": [["", "Off"], ["1", "On"]] },
+        { "key": "VICTORY_ALIAS_TARGETS", "label": "Render target aliasing", "desc": "Lets passes share the card's memory, as the console does. Off by default since 1.2.3: on, it paints green and purple on cars, a blue edge along the water and worse pictures in play (upstream #1976).",
+          "values": [["", "Off"], ["1", "On (not recommended)"]] }
       ]
     }
   ]

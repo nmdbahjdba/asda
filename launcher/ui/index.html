@@ -32,6 +32,7 @@
     <button class="nav" data-view="sessions" title="Performance"><svg viewBox="0 0 24 24"><path d="M3 20h18M6 16l4-5 4 3 5-7"/></svg><span>Stats</span></button>
     <button class="nav" data-view="console" title="Output"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg><span>Output</span><i class="dot" id="outDot" hidden></i></button>
     <div class="grow"></div>
+    <button class="nav" data-view="help" title="Help: keys in the game, preload, common problems"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17v.5"/></svg><span>Help</span></button>
     <button class="nav" data-view="about" title="About"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>About</span></button>
   </nav>
 
@@ -64,6 +65,8 @@
           <div class="heronote" id="heroNote"></div>
         </div>
       </div>
+
+      <div class="notes home" id="notes"></div>
 
       <div class="live" id="live" hidden>
         <div class="livehead"><span class="rec"></span> LIVE <span class="dim" id="liveWhat"></span></div>
@@ -152,6 +155,40 @@
       </div>
     </section>
 
+    <!-- ============ HELP ============ -->
+    <section class="view" id="v-help">
+      <div class="pad">
+        <h2>Help</h2>
+        <div class="sub">The keys in the game, what the preload is for, and the problems players run into most.</div>
+        <div class="card wide help">
+          <h3>Keys in the game</h3>
+          <div class="keys">
+            <kbd>F1</kbd><span><b>Settings menu.</b> The same choices as this launcher, in the same file: what you change there shows here.</span>
+            <kbd>F2</kbd><span><b>What limits FPS.</b> Shows or hides a box at the top of the screen saying what holds the frame rate back and what helps.</span>
+            <kbd>F3</kbd><span><b>Stats card.</b> FPS, frame generation, console, DLSS, picture sizes, GPU, VRAM and RAM.</span>
+            <kbd>F8</kbd><span><b>Free VRAM (light).</b> Lets go of textures not used for a while. Almost no hitch: use it when the VRAM bar in F3 turns yellow or red.</span>
+            <kbd>F7</kbd><span><b>Free VRAM (deep).</b> Also lets go of recently used textures and the emulator's spare buffers and RAM. A short freeze while it clears.</span>
+          </div>
+          <p>The keys work while the game's window is in front.</p>
+        </div>
+        <div class="card wide help">
+          <h3>Why wait for a preload?</h3>
+          <p>Not for more FPS, but for a smooth and complete game. Every effect the game shows needs a pipeline (its program for your card). Without a preload they are built while you play: <b>stutters</b> in new areas and cutscenes, <b>objects and effects missing</b> for a while, and a higher chance of a <b>crash</b> in heavy scenes like the first cutscene.</p>
+          <p><b>Full preload</b> builds all of them once (up to an hour after an update) and keeps them. <b>Quick preload</b> builds only those needed while loading, in minutes; the rest come while you play. Stopped, a preload goes on from there next time.</p>
+          <p>It is needed again only when an update changes the shader cache. Home says <b>Preload needed</b> when your last run shows it.</p>
+        </div>
+        <div class="card wide help">
+          <h3>Common problems</h3>
+          <p><b>Green cars, a blue edge along the water, worse pictures once play begins:</b> render target aliasing. It is off by default since 1.2.3 (Settings › Performance (advanced)).</p>
+          <p><b>Low FPS whatever the DLSS mode:</b> the emulator's memory copies, on the processor side, hold the game back, not your card. Frame generation raises the frame rate you see.</p>
+          <p><b>The game stops after a few minutes with 16 GB of RAM:</b> Windows runs out of memory. Play on Series S, close the browser and raise the page file to 32 GB.</p>
+          <p><b>FPS stuck at 30:</b> the FPS limit is 30 (in F1 or here). Set it to No limit.</p>
+          <p><b>Sending a log:</b> Home › Recent runs › Show, or the Logs folder. The newest <code>victory-nvidia-play-….log</code> is the one.</p>
+          <div class="acts sm"><button class="ghost sm" data-open="logs">Logs folder</button><button class="ghost sm" data-open="github">VIctory-NVIDIA on GitHub</button></div>
+        </div>
+      </div>
+    </section>
+
     <!-- ============ ABOUT ============ -->
     <section class="view" id="v-about">
       <div class="pad">
@@ -178,6 +215,7 @@
   <div class="mcard" role="dialog" aria-modal="true" aria-labelledby="detectTitle">
     <h3 id="detectTitle">Recommended for your PC</h3>
     <div class="sub" id="detectPc"></div>
+    <div class="notes" id="detectWarn"></div>
     <div class="dlist" id="detectList"></div>
     <div class="sub dnote">They apply the next time the game starts, and everything can be changed again in Settings.</div>
     <div class="acts sm mend"><button class="ghost sm" id="detectCancel">Cancel</button><button class="ghost sm primary" id="detectApply">Apply these</button></div>

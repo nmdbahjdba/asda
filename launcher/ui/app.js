@@ -108,6 +108,8 @@ const PHASES = {
     "The live frame rate is below. Short stutters while it says “pipelines compiling” are the game meeting something new for the first time; they go away."],
   warmup: ["WARM-UP RUN", "First start of a new victory.exe.",
     "Once you are in the world the game plays for 10 seconds, then restarts by itself, once. A new version's first run otherwise stays at about 14 fps. Nothing is wrong."],
+  stale: ["PRELOAD NEEDED", "Your shader cache does not match this victory.exe.",
+    "The last run had to build shaders and pipelines while you played: that is what makes stutters, objects missing for a while and crashes in heavy scenes. A Full preload builds them all once (up to an hour); after it, this goes back to Ready."],
 };
 const PRELOAD = ["shaders", "pipelines", "library"];
 const prog = { phase: null, n: 0, total: 0, samples: [], warmup: false, began: 0 };
@@ -158,7 +160,7 @@ function minutesText(secs) {
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 }
 function phase() {
-  if (!state.busy) return "idle";
+  if (!state.busy) return state.cache && state.cache.state === "cold" ? "stale" : "idle";
   if (PRELOAD.includes(prog.phase)) return prog.phase;
   if (state.running) {
     if (prog.warmup) return "warmup";
@@ -176,6 +178,7 @@ function renderStatus() {
   const st = $("#heroStatus");
   st.classList.toggle("work", ["starting", "loading", ...PRELOAD].includes(ph));
   st.classList.toggle("warm", ph === "warmup");
+  st.classList.toggle("stale", ph === "stale");
   $("span", $("#playBtn")).textContent = PRELOAD.includes(ph) ? "Preloading…" : state.running ? "Playing" : state.busy ? "Starting…" : "Play";
 
   const box = $("#heroProg");
@@ -196,11 +199,30 @@ function renderStatus() {
 
 // ---------- detect the settings for this PC ----------
 const optText = (key, v) => { const it = item(key); const o = it && it.values.find(([x]) => x === v); return o ? o[1] : (v === "" ? "Off" : v); };
-function recommend(pc) {
-  const g = (pc.gpu || "").toUpperCase(), vram = pc.vramGb || 0, ram = pc.ramGb || 0, threads = pc.threads || 0;
-  const rtx = /RTX/.test(g);
+// The card: NVIDIA or not, RTX or not, and its series (40 for an RTX 4070).
+function card(pc) {
+  const g = (pc.gpu || "").toUpperCase();
   const m = g.match(/RTX\s*(\d)0\d0/);
-  const gen = m ? +m[1] * 10 : 0;
+  return { nvidia: /NVIDIA|GEFORCE|RTX|GTX/.test(g), rtx: /RTX/.test(g), gen: m ? +m[1] * 10 : 0 };
+}
+// What this PC should know before it plays: [kind, text, actions] (actions: [label, fn]).
+function pcWarnings(pc) {
+  const out = [];
+  if (!pc || !pc.gpu) return out;
+  const c = card(pc), ram = pc.ramGb || 0;
+  if (!c.nvidia)
+    out.push(["bad", `${pc.gpu}: this emulator is made and tested for NVIDIA RTX cards. On other cards DLSS and frame generation do not run and crashes (like at the first cutscene) are likely. The original VIctory project supports AMD cards better.`, []]);
+  else if (!c.rtx)
+    out.push(["warn", `${pc.gpu.replace("NVIDIA GeForce ", "")} is not an RTX card: no DLSS and no DLSS frame generation, so expect a low frame rate. Series S is the lighter choice.`, []]);
+  if (ram && ram <= 16)
+    out.push(["warn", `${ram} GB of RAM is tight: Windows can run out of memory a few minutes into the world, then the frame rate falls to 1-4 and the game stops. Play on Series S, close the browser and other apps, and raise the page file (virtual memory) to 32 GB.`,
+      [...(value("VICTORY_MENU_CONSOLE") !== "series-s" ? [["Use Series S", () => set("VICTORY_MENU_CONSOLE", "series-s")]] : []),
+       ["Page file settings", () => send("open", { what: "pagefile" })]]]);
+  return out;
+}
+function recommend(pc) {
+  const vram = pc.vramGb || 0, ram = pc.ramGb || 0, threads = pc.threads || 0;
+  const { rtx, gen } = card(pc);
   const strong = vram >= 10 && ram >= 24 && threads >= 8;
   const con = strong ? "series-x" : "series-s";
   const rec = [["VICTORY_MENU_CONSOLE", con, strong
@@ -226,6 +248,7 @@ function openDetect() {
   if (!pc || !pc.gpu) { toast("Still reading your PC; try again in a moment.", null); return; }
   detected = recommend(pc);
   $("#detectPc").textContent = `${pc.gpu} · ${pc.vramGb || "?"} GB · ${(pc.cpu || "").replace(/\s+\d+-Core Processor/i, "")} (${pc.threads} threads) · ${pc.ramGb} GB RAM`;
+  fillNotes($("#detectWarn"), pcWarnings(pc).map(([k, t]) => [k, t, []]));
   const list = $("#detectList");
   list.innerHTML = "";
   for (const [key, v, why] of detected) {
@@ -293,6 +316,46 @@ function renderRecent() {
   }
 }
 
+// Before Play: what in the settings, the PC or the cache will make the run worse than it can be.
+// The F1 menu writes the same settings: a choice made in the game shows (and is fixed) here.
+function notices() {
+  const out = [];
+  const ch = state.cache;
+  if (ch && ch.state === "cold") {
+    const why = ch.world > 0 ? `about ${fmt(ch.making)} pipelines a frame were still being built in the world`
+      : `${fmt(ch.misses)} shaders had to be translated (${fmt(ch.hits)} were ready)`;
+    out.push(["warn", `Preload needed: in your last run ${why}. That is what causes stutters, objects missing for a while and crashes in heavy scenes. A Full preload builds them all once (up to an hour).`,
+      [["Full preload", () => send("play", { preload: true })]]]);
+  } else if (ch && ch.state === "unknown" && ch.newExe) {
+    out.push(["info", "New victory.exe since your last preload. If the first run stutters a lot, this page will say whether a preload is needed.", []]);
+  }
+  out.push(...pcWarnings(state.pc));
+  if (value("VICTORY_MENU_FPS") === "30")
+    out.push(["warn", "FPS limit is 30: the game never goes above it, even with frame generation.", [["Remove the limit", () => set("VICTORY_MENU_FPS", "1000")]]]);
+  const c = card(state.pc);
+  if (state.pc.gpu && c.gen >= 40 && value("VICTORY_MENU_FRAMEGEN") === "0" && value("VICTORY_MENU_DLSS") !== "off" && item("VICTORY_MENU_FRAMEGEN"))
+    out.push(["info", `Frame generation is off. On your RTX ${c.gen} series, 2× about doubles the frame rate you see.`, [["Turn on 2×", () => set("VICTORY_MENU_FRAMEGEN", "2")]]]);
+  return out;
+}
+function fillNotes(box, list) {
+  box.innerHTML = "";
+  box.hidden = !list.length;
+  for (const [kind, text, actions] of list) {
+    const n = document.createElement("div");
+    n.className = "note " + kind;
+    n.innerHTML = `<i></i><span></span>`;
+    $("span", n).textContent = text;
+    for (const [label, fn] of actions || []) {
+      const b = document.createElement("button");
+      b.className = "ghost sm";
+      b.textContent = label;
+      b.onclick = fn;
+      n.append(b);
+    }
+    box.append(n);
+  }
+}
+
 function renderHome() {
   renderQuick();
   const play = $("#playBtn"), stop = $("#stopBtn"), pre = $("#preloadBtn");
@@ -309,6 +372,7 @@ function renderHome() {
     : !state.build.dlss && value("VICTORY_MENU_DLSS") !== "off" ? "No DLSS files: the game starts with its own upscaler." : "";
   $("#heroSub").textContent = `${consoleName(value("VICTORY_MENU_CONSOLE"))} · ${dlssName(value("VICTORY_MENU_DLSS"))} · ` +
     (value("VICTORY_MENU_FRAMEGEN") === "0" ? "no frame generation" : `frame gen ${value("VICTORY_MENU_FRAMEGEN")}×`);
+  fillNotes($("#notes"), state.busy ? [] : notices());
 
   // live
   const live = state.running && state.live && state.live.now;
@@ -337,8 +401,12 @@ function renderHome() {
     $("#cLastS").textContent = "The last session did not reach the open world.";
   }
   const b = state.build;
-  $("#cBuild").textContent = b.release ? "Ready" : "Missing";
-  $("#cBuildS").textContent = (b.release ? `victory.exe from ${b.release}` : "victory.exe not found") + (b.dlss ? " · DLSS ok" : " · no DLSS");
+  const cold = state.cache && state.cache.state === "cold";
+  $("#cBuild").textContent = !b.release ? "Missing" : cold ? "Preload needed" : "Ready";
+  $("#cBuild").closest(".card").classList.toggle("warn", !!cold);
+  const cacheText = !state.cache ? "" : cold ? " · shader cache out of date"
+    : state.cache.state === "warm" ? " · shader cache ok" : "";
+  $("#cBuildS").textContent = (b.release ? `victory.exe from ${b.release}` : "victory.exe not found") + (b.dlss ? " · DLSS ok" : " · no DLSS") + cacheText;
   $("#buildPill").textContent = b.release ? `build ${b.release.slice(5, 10)}` : "no build";
   const pc = state.pc;
   if (pc.gpu) {
@@ -720,6 +788,7 @@ function onMessage(m) {
     case "out": appendOut(m.lines || []); break;
     case "toast": toast(m.text, m.kind); break;
     case "saves": state.saves = m; renderSaves(); break;
+    case "cache": state.cache = m; renderHome(); break;
   }
 }
 

@@ -116,6 +116,49 @@ static partial class Stats
         return o;
     }
 
+    [GeneratedRegex(@"hits=(\d+) misses=(\d+)")]
+    private static partial Regex CacheLine();
+    [GeneratedRegex(@"(\d+) draws/frame, dropped \d+ without a host pipeline \((\d+) being made\)")]
+    private static partial Regex MakingLine();
+
+    /// Whether the run in `path` found the shaders and pipelines ready: "warm", "cold" (the cache
+    /// did not hold them: a preload is due) or null (the run said too little). Measured on runs of
+    /// 2026-11-29: in the world a cold cache had pipelines being made in 85% of the frame lines,
+    /// 357 a line on average; warm ones 4-24%, under 1 a line. Before the world, a cold cache's
+    /// translations miss (0 found, 2,271 made) where a warm one finds them all.
+    public static (string? Verdict, long Hits, long Misses, int World, double Making) CacheVerdict(string path)
+    {
+        long hits = 0, misses = 0, making = 0;
+        int world = 0, withMaking = 0;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var r = new StreamReader(fs, Encoding.UTF8);
+            for (var line = r.ReadLine(); line != null; line = r.ReadLine())
+            {
+                // (The fields' names are coloured: the colour codes go before matching.)
+                if (line.Contains("misses"))
+                {
+                    if (CacheLine().Match(Ansi().Replace(line, "")) is { Success: true } c) { hits = long.Parse(c.Groups[1].Value); misses = long.Parse(c.Groups[2].Value); }
+                }
+                else if (line.Contains("being made)") && MakingLine().Match(Ansi().Replace(line, "")) is { Success: true } m && long.Parse(m.Groups[1].Value) >= 3000)
+                {
+                    world++;
+                    var n = long.Parse(m.Groups[2].Value);
+                    making += n;
+                    if (n > 0) withMaking++;
+                }
+            }
+        }
+        catch { return (null, 0, 0, 0, 0); }
+        string? verdict = null;
+        if (world >= 10)
+            verdict = withMaking * 2 >= world || making >= 20L * world ? "cold" : "warm";
+        else if (hits + misses >= 300)
+            verdict = misses >= 300 && misses * 2 >= hits ? "cold" : "warm";
+        return (verdict, hits, misses, world, world > 0 ? (double)making / world : 0);
+    }
+
     // victory-nvidia-play-20261129-020514-30076.log: the start's local time and the process id.
     [GeneratedRegex(@"-(\d{8}-\d{6})-(\d+)\.log$")]
     private static partial Regex LogName();

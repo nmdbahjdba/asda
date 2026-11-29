@@ -180,6 +180,8 @@ sealed class Prefs
     /// The VIctory-NVIDIA release the victory.exe beside the launcher came from (an update writes
     /// it; a release zip names its own in version.json).
     public string VictoryTag { get; set; } = "";
+    /// When the last preload finished (UTC): runs before it say nothing about the cache now.
+    public DateTime PreloadedAt { get; set; }
 
     /// The VIctory-NVIDIA release the zip's victory.exe was built on, from version.json.
     public static string BundledVictoryTag()
