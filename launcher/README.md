@@ -1,6 +1,6 @@
 # VIctory NVIDIA Launcher
 
-Launcher and F1 menu by [asdaasdsaddf](https://github.com/asdaasdsaddf).
+Launcher and F1 menu by [asdaasdsaddf](https://github.com/asdaasdsaddf) (**klklk#9353** on Fluxer).
 Built on [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) by trustno1-coder.
 
 One window to set up and start the game without editing files:
