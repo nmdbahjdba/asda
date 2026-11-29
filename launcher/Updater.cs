@@ -43,7 +43,8 @@ static partial class Updater
     /// The victory.exe the launcher would start, when it is a release's (beside the launcher or the game).
     public static string? UpdatableVictory()
     {
-        var exe = Paths.VictoryExe("release");
+        // Never a version picked in Settings: an older release or the player's own stays as it is.
+        var exe = Paths.DefaultVictoryExe("release");
         if (exe == null) return null;
         if (Paths.Repo is { } repo && exe.StartsWith(Path.Combine(repo, "target"), StringComparison.OrdinalIgnoreCase)) return null;
         return exe;
@@ -74,6 +75,43 @@ static partial class Updater
             return new Release(name, (string?)r["html_url"] ?? "", asset);
         }
         return null;
+    }
+
+    /// This fork's releases that carry a victory.exe with its SHA-256, newest first, with their dates:
+    /// the versions Settings › Launcher offers to go back to.
+    public static async Task<List<(Release Release, string Date)>> VictoryVersions()
+    {
+        var json = await Http.GetStringAsync($"https://api.github.com/repos/{VictoryRepo}/releases?per_page=30");
+        var list = new List<(Release, string)>();
+        foreach (var r in JsonNode.Parse(json)!.AsArray())
+        {
+            if (r is null || (bool?)r["draft"] == true || (bool?)r["prerelease"] == true) continue;
+            var name = (string?)r["tag_name"] ?? "";
+            if (!name.StartsWith("launcher-v")) continue;
+            foreach (var a in r["assets"]?.AsArray() ?? [])
+            {
+                if (!string.Equals((string?)a?["name"], "victory.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                var sha = ((string?)a!["digest"])?.Replace("sha256:", "");
+                if (sha is null && ShaInNotes().Match((string?)r["body"] ?? "") is { Success: true } m) sha = m.Groups[1].Value;
+                if (sha is null) break;
+                var asset = new Asset("victory.exe", (string?)a["browser_download_url"] ?? "", (long?)a["size"] ?? 0, sha.ToLowerInvariant());
+                var date = DateTime.TryParse((string?)r["published_at"], out var d) ? d.ToLocalTime().ToString("yyyy-MM-dd") : "";
+                list.Add((new Release(name, (string?)r["html_url"] ?? "", asset), date));
+                break;
+            }
+        }
+        return list;
+    }
+
+    /// Downloads (once) the victory.exe of an older release into versions\<tag>, checked by its SHA-256.
+    public static async Task<string> InstallVersion(Release release, Action<string> say)
+    {
+        var target = Paths.VersionExe(release.Tag);
+        if (File.Exists(target) && Sha256Of(target) == release.Asset!.Sha256) return target;
+        var file = await Download(release.Asset!, say);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.Move(file, target, true);
+        return target;
     }
 
     public static Task<Release?> LatestVictory() =>

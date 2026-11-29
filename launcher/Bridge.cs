@@ -242,7 +242,67 @@ sealed class Bridge : IDisposable
             ["diag"] = diag != null ? File.GetLastWriteTime(diag).ToString("yyyy-MM-dd HH:mm") : null,
             ["dlss"] = Paths.StreamlineDir,
             ["home"] = Paths.Home,
+            ["exe"] = release,
+            // The version played with: the newest, an older release's tag, or the player's own.
+            ["pick"] = Paths.PickedVictory(prefs) != null ? prefs.VictoryPick : "",
         };
+    }
+
+    // ---------- victory.exe versions ----------
+    List<(Release Release, string Date)>? versions;
+
+    async Task SendVersions()
+    {
+        var o = new JsonObject { ["type"] = "versions" };
+        try
+        {
+            versions = await Updater.VictoryVersions();
+            o["list"] = new JsonArray(versions.Select(v => (JsonNode)new JsonObject
+            {
+                ["tag"] = v.Release.Tag,
+                ["date"] = v.Date,
+                ["mb"] = Math.Round(v.Release.Asset!.Size / 1048576.0, 1),
+                ["kept"] = File.Exists(Paths.VersionExe(v.Release.Tag)),
+            }).ToArray());
+        }
+        catch (Exception e) { o["error"] = e.Message; }
+        Post(o);
+    }
+
+    /// Plays with `pick` from now on: "" the newest, "custom" a victory.exe the player picks, or a
+    /// release's tag (downloaded once into versions\, checked by its SHA-256).
+    async Task PickVersion(string pick)
+    {
+        if (GameBusy) { Toast("Close the game first.", "bad"); Post(Build()); return; }
+        try
+        {
+            if (pick == "custom")
+            {
+                var file = form.PickFile("Pick a victory.exe", "victory.exe|victory.exe|Programs (*.exe)|*.exe");
+                if (file == null) { Post(Build()); return; }
+                lock (prefsLock) { prefs.VictoryCustom = file; prefs.VictoryPick = "custom"; prefs.Save(); }
+                Toast("The game now starts with your own victory.exe.", "good");
+            }
+            else if (pick.StartsWith("launcher-v"))
+            {
+                if (versions == null) await SendVersions();
+                var v = versions?.FirstOrDefault(x => x.Release.Tag == pick);
+                if (v?.Release is not { } release) { Toast("That version is not in the list of releases.", "bad"); Post(Build()); return; }
+                await Updater.InstallVersion(release, s => Toast(s, null));
+                lock (prefsLock) { prefs.VictoryPick = pick; prefs.Save(); }
+                Toast($"The game now starts with victory.exe from {pick["launcher-v".Length..]}. It keeps its own shader cache: a preload may be needed.", "good");
+            }
+            else
+            {
+                lock (prefsLock) { prefs.VictoryPick = ""; prefs.Save(); }
+                Toast("The game now starts with the newest victory.exe.", "good");
+            }
+        }
+        catch (Exception e) { Toast("Could not switch: " + e.Message, "bad"); }
+        Post(new JsonObject { ["type"] = "prefs", ["prefs"] = prefs.ToJson() });
+        Post(Build());
+        _ = SendVersions();
+        SendCache();
     }
 
     public void OnMessage(string raw)
@@ -309,6 +369,12 @@ sealed class Bridge : IDisposable
                     Post(UpdateInfo());
                     return;
                 }
+                case "versions":
+                    _ = SendVersions();
+                    return;
+                case "pickVersion":
+                    _ = PickVersion((string?)m["pick"] ?? "");
+                    return;
                 case "pickGame":
                 {
                     var picked = form.PickFile("Pick your game_scarlett_master.exe", "game_scarlett_master.exe|game_scarlett_master.exe|Programs (*.exe)|*.exe");

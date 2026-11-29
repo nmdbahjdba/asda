@@ -2026,9 +2026,16 @@ pub(crate) fn room(memory: Option<[u64; 4]>) -> bool {
     }
 }
 
-/// `VICTORY_TEXTURE_FIRST_UPLOAD_MB` (default 128, 0..=512), the bounded
+/// `VICTORY_TEXTURE_FIRST_UPLOAD_MB` (default 0, 0..=512), the bounded
 /// allowance over the normal 72% line for slots that draw black until they
 /// have a host texture. 0 keeps the old strict line.
+///
+/// Off by default in this fork: with 128 the textures in use grew past the
+/// line without stopping (RTX 5070, 12 GB: 9.7 GB to 10.9 GB in six minutes,
+/// 6,688 first uploads let in over the line in five seconds), the card's
+/// budget spilled into the PC's memory and players' runs ended at 15 of
+/// 14.8 GB of video memory and 31.6 of 32 GB of RAM, at 0.1 fps (2026-11-29).
+/// With the strict line the same walk held 9.7 GB for 40 minutes.
 #[cfg(windows)]
 fn first_upload_allowance_mb() -> u64 {
     static ALLOWANCE_MB: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -2036,7 +2043,7 @@ fn first_upload_allowance_mb() -> u64 {
         std::env::var("VICTORY_TEXTURE_FIRST_UPLOAD_MB")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(128)
+            .unwrap_or(0)
             .clamp(0, 512)
     })
 }

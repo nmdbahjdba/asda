@@ -406,7 +406,8 @@ function renderHome() {
   $("#cBuild").closest(".card").classList.toggle("warn", !!cold);
   const cacheText = !state.cache ? "" : cold ? " · shader cache out of date"
     : state.cache.state === "warm" ? " · shader cache ok" : "";
-  $("#cBuildS").textContent = (b.release ? `victory.exe from ${b.release}` : "victory.exe not found") + (b.dlss ? " · DLSS ok" : " · no DLSS") + cacheText;
+  const picked = b.pick === "custom" ? "your own victory.exe" : b.pick ? `victory.exe ${b.pick.replace("launcher-v", "")} (picked)` : "";
+  $("#cBuildS").textContent = (b.release ? picked || `victory.exe from ${b.release}` : "victory.exe not found") + (b.dlss ? " · DLSS ok" : " · no DLSS") + cacheText;
   $("#buildPill").textContent = b.release ? `build ${b.release.slice(5, 10)}` : "no build";
   const pc = state.pc;
   if (pc.gpu) {
@@ -573,6 +574,26 @@ function launcherRows() {
     seg.append(b);
   }
   row("Build", `Normal: victory.exe (${state.build.release || "not found"}). Diagnostics: slower, but the log says why each draw went missing; it needs the source (${state.build.diag || "not built"}).`, seg);
+
+  // Which victory.exe: the newest (updates itself), an older release's, or the player's own.
+  if (!state.versions && !state.versionsAsked) { state.versionsAsked = true; send("versions"); }
+  const vsel = document.createElement("select"); vsel.className = "pick";
+  const pick = state.build.pick || "";
+  vsel.add(new Option("Newest (updates itself)", "", false, pick === ""));
+  for (const v of (state.versions && state.versions.list) || []) {
+    const name = v.tag.replace("launcher-v", "");
+    vsel.add(new Option(`${name} · ${v.date}${v.kept ? "" : ` · download ${v.mb} MB`}`, v.tag, false, pick === v.tag));
+  }
+  if (pick.startsWith("launcher-v") && ![...vsel.options].some(o => o.value === pick)) vsel.add(new Option(pick.replace("launcher-v", ""), pick, false, true));
+  vsel.add(new Option(pick === "custom" ? "My own victory.exe (picked)" : "My own victory.exe…", "custom", false, pick === "custom"));
+  vsel.onchange = () => { vsel.disabled = true; send("pickVersion", { pick: vsel.value }); };
+  vsel.disabled = state.busy;
+  const vdesc = (pick === "custom" ? `Your own: <span class="path">${(state.prefs.victoryCustom || "").replace(/&/g, "&amp;").replace(/</g, "&lt;")}</span>. `
+      : pick ? `Version ${pick.replace("launcher-v", "")} (kept in your data folder; updates do not touch it). `
+      : "The newest one, which updates itself. ")
+    + "Go back to an older version if a new one plays worse on your PC, or pick a victory.exe you built. Another version has its own shader cache: Home says when a preload is needed."
+    + (state.versions && state.versions.error ? ` <span class="warn">Could not list the releases: ${state.versions.error}</span>` : "");
+  row("victory.exe version", vdesc, vsel);
 
   const tg = document.createElement("button"); tg.className = "toggle" + (state.prefs.closeOnPlay ? " on" : "");
   tg.onclick = () => send("prefs", { closeOnPlay: !state.prefs.closeOnPlay });
@@ -789,6 +810,7 @@ function onMessage(m) {
     case "toast": toast(m.text, m.kind); break;
     case "saves": state.saves = m; renderSaves(); break;
     case "cache": state.cache = m; renderHome(); break;
+    case "versions": state.versions = m; if ($("#v-settings").classList.contains("on") && state.section === "launcher" && !state.query) renderSettings(); break;
   }
 }
 

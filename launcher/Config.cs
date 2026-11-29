@@ -41,9 +41,29 @@ static class Paths
         }
     }
 
-    /// The emulator: the repository's build (target/release or target/diag), else, for the normal
-    /// build, a victory.exe from a release put beside the launcher or beside the game.
+    /// The emulator the game starts with: for the normal build, the version picked in Settings ›
+    /// Launcher (an older release kept in versions\, or the player's own victory.exe) when there is
+    /// one, else [`DefaultVictoryExe`].
     public static string? VictoryExe(string build)
+    {
+        if (build != "diag" && PickedVictory(VictoryLauncher.Prefs.Load()) is { } picked) return picked;
+        return DefaultVictoryExe(build);
+    }
+
+    /// Where an older release's victory.exe is kept once downloaded.
+    public static string VersionExe(string tag) => Path.Combine(Home, "versions", tag, "victory.exe");
+
+    /// The victory.exe the picked version names, if it is there: null for the newest (the default).
+    public static string? PickedVictory(VictoryLauncher.Prefs prefs) => prefs.VictoryPick switch
+    {
+        "custom" when File.Exists(prefs.VictoryCustom) => prefs.VictoryCustom,
+        { } tag when tag.StartsWith("launcher-v") && File.Exists(VersionExe(tag)) => VersionExe(tag),
+        _ => null,
+    };
+
+    /// The repository's build (target/release or target/diag), else, for the normal build, a
+    /// victory.exe from a release put beside the launcher or beside the game: the one updates replace.
+    public static string? DefaultVictoryExe(string build)
     {
         var candidates = new List<string>();
         if (Repo is { } repo) candidates.Add(Path.Combine(repo, "target", build == "diag" ? "diag" : "release", "victory.exe"));
@@ -182,6 +202,10 @@ sealed class Prefs
     public string VictoryTag { get; set; } = "";
     /// When the last preload finished (UTC): runs before it say nothing about the cache now.
     public DateTime PreloadedAt { get; set; }
+    /// The victory.exe to play with: "" the newest (updates itself), a `launcher-v…` release's
+    /// (kept in versions\<tag>), or "custom" (VictoryCustom).
+    public string VictoryPick { get; set; } = "";
+    public string VictoryCustom { get; set; } = "";
 
     /// The VIctory-NVIDIA release the zip's victory.exe was built on, from version.json.
     public static string BundledVictoryTag()
@@ -237,5 +261,7 @@ sealed class Prefs
         ["extra"] = string.Join("\n", Extra),
         ["closeOnPlay"] = CloseOnPlay,
         ["autoUpdate"] = AutoUpdate,
+        ["victoryPick"] = VictoryPick,
+        ["victoryCustom"] = VictoryCustom,
     };
 }
