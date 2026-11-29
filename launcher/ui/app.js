@@ -85,6 +85,8 @@ function renderQuick() {
   box.append(d);
 }
 
+// A victory.exe version id as people read it: "trustno1 v2026.11.28.03", "launcher 1.2.4".
+const versionName = id => !id ? "" : id.startsWith("trustno1-") ? "trustno1 " + id.slice(9) : id.startsWith("launcher-v") ? "launcher " + id.slice(10) : id;
 function fmt(n, d = 0) { return n == null || isNaN(n) ? "–" : Number(n).toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d }); }
 const consoleName = c => c === "series-s" ? "Series S" : "Series X";
 const dlssName = d => ({ quality: "DLSS Quality", balanced: "DLSS Balanced", performance: "DLSS Performance", dlaa: "DLAA", off: "no DLSS" }[d] || (d ? "DLSS " + d : "no DLSS"));
@@ -361,7 +363,7 @@ function renderHome() {
   const play = $("#playBtn"), stop = $("#stopBtn"), pre = $("#preloadBtn");
   const note = $("#heroNote");
   const gameOk = state.prefs.gameFound;
-  play.disabled = state.busy || !gameOk || !state.build.release && state.prefs.build !== "diag";
+  play.disabled = state.busy || !gameOk || !state.build.release && !state.build.pickId && state.prefs.build !== "diag";
   pre.disabled = play.disabled;
   $("#quickBtn").disabled = play.disabled;
   renderUpdPill();
@@ -406,7 +408,8 @@ function renderHome() {
   $("#cBuild").closest(".card").classList.toggle("warn", !!cold);
   const cacheText = !state.cache ? "" : cold ? " · shader cache out of date"
     : state.cache.state === "warm" ? " · shader cache ok" : "";
-  const picked = b.pick === "custom" ? "your own victory.exe" : b.pick ? `victory.exe ${b.pick.replace("launcher-v", "")} (picked)` : "";
+  const picked = b.pick === "custom" ? "your own victory.exe" : b.pick === "newest" ? "" : b.pickId
+    ? `victory.exe ${versionName(b.pickId)}${b.pick ? " (picked)" : " (recommended)"}${b.pickReady ? "" : ", downloads at Play"}` : "";
   $("#cBuildS").textContent = (b.release ? picked || `victory.exe from ${b.release}` : "victory.exe not found") + (b.dlss ? " · DLSS ok" : " · no DLSS") + cacheText;
   $("#buildPill").textContent = b.release ? `build ${b.release.slice(5, 10)}` : "no build";
   const pc = state.pc;
@@ -575,23 +578,33 @@ function launcherRows() {
   }
   row("Build", `Normal: victory.exe (${state.build.release || "not found"}). Diagnostics: slower, but the log says why each draw went missing; it needs the source (${state.build.diag || "not built"}).`, seg);
 
-  // Which victory.exe: the newest (updates itself), an older release's, or the player's own.
+  // Which victory.exe: the recommended build, this launcher's newest, an official trustno1 build,
+  // one of this launcher's older ones, or the player's own.
   if (!state.versions && !state.versionsAsked) { state.versionsAsked = true; send("versions"); }
   const vsel = document.createElement("select"); vsel.className = "pick";
-  const pick = state.build.pick || "";
-  vsel.add(new Option("Newest (updates itself)", "", false, pick === ""));
-  for (const v of (state.versions && state.versions.list) || []) {
-    const name = v.tag.replace("launcher-v", "");
-    vsel.add(new Option(`${name} · ${v.date}${v.kept ? "" : ` · download ${v.mb} MB`}`, v.tag, false, pick === v.tag));
-  }
-  if (pick.startsWith("launcher-v") && ![...vsel.options].some(o => o.value === pick)) vsel.add(new Option(pick.replace("launcher-v", ""), pick, false, true));
+  const pick = state.build.pick || "", rec = state.build.recommended || "";
+  const list = (state.versions && state.versions.list) || [];
+  const recV = list.find(v => v.tag === rec);
+  vsel.add(new Option(`Recommended · ${versionName(rec)}${recV && !recV.kept ? ` · download ${recV.mb} MB` : ""}`, "", false, pick === ""));
+  vsel.add(new Option("This launcher's newest (updates itself)", "newest", false, pick === "newest"));
+  const group = (label, items) => {
+    if (!items.length) return;
+    const g = document.createElement("optgroup"); g.label = label;
+    for (const v of items)
+      g.append(new Option(`${versionName(v.tag)} · ${v.date}${v.source === "official" ? ` · ${fmt(v.downloads)} downloads` : ""}${v.kept ? "" : ` · download ${v.mb} MB`}`, v.tag, false, pick === v.tag));
+    vsel.append(g);
+  };
+  group("trustno1's official builds", list.filter(v => v.source === "official"));
+  group("This launcher's builds", list.filter(v => v.source === "launcher"));
+  if (pick && !["newest", "custom"].includes(pick) && ![...vsel.options].some(o => o.value === pick)) vsel.add(new Option(versionName(pick), pick, false, true));
   vsel.add(new Option(pick === "custom" ? "My own victory.exe (picked)" : "My own victory.exe…", "custom", false, pick === "custom"));
   vsel.onchange = () => { vsel.disabled = true; send("pickVersion", { pick: vsel.value }); };
   vsel.disabled = state.busy;
   const vdesc = (pick === "custom" ? `Your own: <span class="path">${(state.prefs.victoryCustom || "").replace(/&/g, "&amp;").replace(/</g, "&lt;")}</span>. `
-      : pick ? `Version ${pick.replace("launcher-v", "")} (kept in your data folder; updates do not touch it). `
-      : "The newest one, which updates itself. ")
-    + "Go back to an older version if a new one plays worse on your PC, or pick a victory.exe you built. Another version has its own shader cache: Home says when a preload is needed."
+      : pick === "newest" ? "This launcher's newest victory.exe, which updates itself. "
+      : pick ? `${versionName(pick)}, kept in your data folder (updates do not touch it). `
+      : `The recommended build: ${versionName(rec)}, the most played and the last before the changes players found worse (VRAM and RAM filling up, green and purple pictures). `)
+    + "Pick another if one plays worse on your PC, or a victory.exe you built. Another version has its own shader cache: Home says when a preload is needed."
     + (state.versions && state.versions.error ? ` <span class="warn">Could not list the releases: ${state.versions.error}</span>` : "");
   row("victory.exe version", vdesc, vsel);
 

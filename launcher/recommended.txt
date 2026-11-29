@@ -1,0 +1,8 @@
+# The victory.exe the launcher plays with unless the player picks another (Settings > Launcher >
+# victory.exe version). One id: trustno1-v<tag> for trustno1-coder's official releases, or
+# launcher-v<version> for this fork's. Launchers read it at start, so changing it here (on main)
+# moves every player who kept "Recommended" without a new launcher.
+#
+# trustno1 v2026.11.28.03: the most downloaded official build (92,000), and the last one before
+# the changes players found worse (VRAM and RAM filling up, green and purple pictures).
+trustno1-v2026.11.28.03

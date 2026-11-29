@@ -77,29 +77,56 @@ static partial class Updater
         return null;
     }
 
-    /// This fork's releases that carry a victory.exe with its SHA-256, newest first, with their dates:
-    /// the versions Settings › Launcher offers to go back to.
-    public static async Task<List<(Release Release, string Date)>> VictoryVersions()
+    /// The official builds of the emulator, trustno1-coder's own releases (each with its victory.exe).
+    public const string OfficialRepo = "trustno1-coder/VIctory-NVIDIA";
+    /// What a version id starts with when it is one of trustno1-coder's releases.
+    public const string OfficialPrefix = "trustno1-";
+
+    /// The build the launcher plays with unless the player picks another: trustno1-coder's release
+    /// v2026.11.28.03, the most downloaded (92,000) and the last before the changes players found
+    /// worse (VRAM and RAM filling up, green and purple pictures: in trustno1's main from 2026-11-28
+    /// on, in every build of this launcher from 1.1.1 to 1.2.3 and in v2026.11.29.01). The file
+    /// launcher/recommended.txt on this fork's main can name another one without a new launcher.
+    public const string BuiltInRecommended = OfficialPrefix + "v2026.11.28.03";
+
+    /// The recommended version id as this fork's main says now, or null (offline, or no such file).
+    public static async Task<string?> RemoteRecommended()
     {
-        var json = await Http.GetStringAsync($"https://api.github.com/repos/{VictoryRepo}/releases?per_page=30");
-        var list = new List<(Release, string)>();
-        foreach (var r in JsonNode.Parse(json)!.AsArray())
+        var text = await Http.GetStringAsync($"https://raw.githubusercontent.com/{LauncherRepo}/main/launcher/recommended.txt");
+        var id = text.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.StartsWith('#'));
+        return id is not null && (id.StartsWith("launcher-v") || id.StartsWith(OfficialPrefix + "v")) ? id : null;
+    }
+
+    public sealed record Version_(Release Release, string Date, long Downloads, string Source);
+
+    /// The victory.exe builds the player can pick, newest first: this launcher's (`launcher-v…`) and
+    /// trustno1-coder's official ones (`trustno1-v…`), each with a SHA-256 to check it by.
+    public static async Task<List<Version_>> VictoryVersions()
+    {
+        var list = new List<Version_>();
+        async Task From(string repo, string prefix, Func<string, bool> tag, string source)
         {
-            if (r is null || (bool?)r["draft"] == true || (bool?)r["prerelease"] == true) continue;
-            var name = (string?)r["tag_name"] ?? "";
-            if (!name.StartsWith("launcher-v")) continue;
-            foreach (var a in r["assets"]?.AsArray() ?? [])
+            var json = await Http.GetStringAsync($"https://api.github.com/repos/{repo}/releases?per_page=30");
+            foreach (var r in JsonNode.Parse(json)!.AsArray())
             {
-                if (!string.Equals((string?)a?["name"], "victory.exe", StringComparison.OrdinalIgnoreCase)) continue;
-                var sha = ((string?)a!["digest"])?.Replace("sha256:", "");
-                if (sha is null && ShaInNotes().Match((string?)r["body"] ?? "") is { Success: true } m) sha = m.Groups[1].Value;
-                if (sha is null) break;
-                var asset = new Asset("victory.exe", (string?)a["browser_download_url"] ?? "", (long?)a["size"] ?? 0, sha.ToLowerInvariant());
-                var date = DateTime.TryParse((string?)r["published_at"], out var d) ? d.ToLocalTime().ToString("yyyy-MM-dd") : "";
-                list.Add((new Release(name, (string?)r["html_url"] ?? "", asset), date));
-                break;
+                if (r is null || (bool?)r["draft"] == true || (bool?)r["prerelease"] == true) continue;
+                var name = (string?)r["tag_name"] ?? "";
+                if (!tag(name)) continue;
+                foreach (var a in r["assets"]?.AsArray() ?? [])
+                {
+                    if (!string.Equals((string?)a?["name"], "victory.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                    var sha = ((string?)a!["digest"])?.Replace("sha256:", "");
+                    if (sha is null && ShaInNotes().Match((string?)r["body"] ?? "") is { Success: true } m) sha = m.Groups[1].Value;
+                    if (sha is null) break;
+                    var asset = new Asset("victory.exe", (string?)a["browser_download_url"] ?? "", (long?)a["size"] ?? 0, sha.ToLowerInvariant());
+                    var date = DateTime.TryParse((string?)r["published_at"], out var d) ? d.ToLocalTime().ToString("yyyy-MM-dd") : "";
+                    list.Add(new Version_(new Release(prefix + name, (string?)r["html_url"] ?? "", asset), date, (long?)a["download_count"] ?? 0, source));
+                    break;
+                }
             }
         }
+        await From(OfficialRepo, OfficialPrefix, t => t.StartsWith("v20"), "official");
+        await From(VictoryRepo, "", t => t.StartsWith("launcher-v"), "launcher");
         return list;
     }
 

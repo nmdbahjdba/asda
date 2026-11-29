@@ -243,13 +243,17 @@ sealed class Bridge : IDisposable
             ["dlss"] = Paths.StreamlineDir,
             ["home"] = Paths.Home,
             ["exe"] = release,
-            // The version played with: the newest, an older release's tag, or the player's own.
-            ["pick"] = Paths.PickedVictory(prefs) != null ? prefs.VictoryPick : "",
+            // The version played with: "" the recommended, "newest", a release's id, or "custom".
+            ["pick"] = prefs.VictoryPick,
+            ["pickId"] = Paths.PickedId(prefs),
+            ["recommended"] = prefs.Recommended,
+            // false while the picked release is not downloaded yet (Play downloads it first).
+            ["pickReady"] = prefs.VictoryPick == "newest" || Paths.PickedVictory(prefs) != null,
         };
     }
 
     // ---------- victory.exe versions ----------
-    List<(Release Release, string Date)>? versions;
+    List<Updater.Version_>? versions;
 
     async Task SendVersions()
     {
@@ -261,6 +265,8 @@ sealed class Bridge : IDisposable
             {
                 ["tag"] = v.Release.Tag,
                 ["date"] = v.Date,
+                ["source"] = v.Source,
+                ["downloads"] = v.Downloads,
                 ["mb"] = Math.Round(v.Release.Asset!.Size / 1048576.0, 1),
                 ["kept"] = File.Exists(Paths.VersionExe(v.Release.Tag)),
             }).ToArray());
@@ -269,8 +275,62 @@ sealed class Bridge : IDisposable
         Post(o);
     }
 
-    /// Plays with `pick` from now on: "" the newest, "custom" a victory.exe the player picks, or a
-    /// release's tag (downloaded once into versions\, checked by its SHA-256).
+    readonly SemaphoreSlim pickLock = new(1, 1);
+
+    /// Downloads the picked release's victory.exe if it is not here yet: true when the game can
+    /// start with it. `say` tells the page what is going on.
+    async Task<bool> EnsurePicked(bool loud)
+    {
+        if (prefs.VictoryPick is "newest" or "custom" || Paths.PickedVictory(prefs) != null) return true;
+        if (Paths.PickedId(prefs) is not { } id) return true;
+        await pickLock.WaitAsync();
+        try
+        {
+            if (Paths.PickedVictory(prefs) != null) return true;
+            if (versions?.Any(v => v.Release.Tag == id) != true) await SendVersions();
+            var v = versions?.FirstOrDefault(x => x.Release.Tag == id);
+            if (v == null) { if (loud) Toast($"victory.exe {Label(id)} is not in the releases (offline?).", "bad"); return false; }
+            await Updater.InstallVersion(v.Release, s => { if (loud) Toast(s, null); });
+            Post(Build());
+            _ = SendVersions();
+            SendCache();
+            return true;
+        }
+        catch (Exception e) { if (loud) Toast($"Could not get victory.exe {Label(id)}: {e.Message}", "bad"); return false; }
+        finally { pickLock.Release(); }
+    }
+
+    static string Label(string id) => id.StartsWith(Updater.OfficialPrefix)
+        ? "trustno1 " + id[Updater.OfficialPrefix.Length..] : id.Replace("launcher-v", "launcher ");
+
+    /// At the start: what this fork's main recommends now, and that build downloaded ahead of Play.
+    async Task RefreshRecommended()
+    {
+        try
+        {
+            if (await Updater.RemoteRecommended() is { } id && id != prefs.Recommended)
+            {
+                lock (prefsLock) { prefs.Recommended = id; prefs.Save(); }
+                Post(new JsonObject { ["type"] = "prefs", ["prefs"] = prefs.ToJson() });
+            }
+        }
+        catch { }
+        if (prefs.AutoUpdate && !GameBusy) await EnsurePicked(false);
+        Post(Build());
+    }
+
+    /// Starts the game (or a preload) with the picked victory.exe, downloading it first if needed.
+    async Task Play(bool preload, bool quick)
+    {
+        if (!await EnsurePicked(true)) return;
+        var err = runner.Start(prefs, preload, quick ? ["VICTORY_PRELOAD_QUICK=1"] : null);
+        if (err != null) { Toast(err, "bad"); return; }
+        Post(new JsonObject { ["type"] = "started", ["preload"] = preload, ["quick"] = quick });
+        if (prefs.CloseOnPlay && !preload) form.BeginInvoke(() => form.WindowState = FormWindowState.Minimized);
+    }
+
+    /// Plays with `pick` from now on: "" the recommended, "newest", "custom" (a victory.exe the
+    /// player picks) or a release's id (downloaded once into versions\, checked by its SHA-256).
     async Task PickVersion(string pick)
     {
         if (GameBusy) { Toast("Close the game first.", "bad"); Post(Build()); return; }
@@ -283,19 +343,17 @@ sealed class Bridge : IDisposable
                 lock (prefsLock) { prefs.VictoryCustom = file; prefs.VictoryPick = "custom"; prefs.Save(); }
                 Toast("The game now starts with your own victory.exe.", "good");
             }
-            else if (pick.StartsWith("launcher-v"))
-            {
-                if (versions == null) await SendVersions();
-                var v = versions?.FirstOrDefault(x => x.Release.Tag == pick);
-                if (v?.Release is not { } release) { Toast("That version is not in the list of releases.", "bad"); Post(Build()); return; }
-                await Updater.InstallVersion(release, s => Toast(s, null));
-                lock (prefsLock) { prefs.VictoryPick = pick; prefs.Save(); }
-                Toast($"The game now starts with victory.exe from {pick["launcher-v".Length..]}. It keeps its own shader cache: a preload may be needed.", "good");
-            }
             else
             {
-                lock (prefsLock) { prefs.VictoryPick = ""; prefs.Save(); }
-                Toast("The game now starts with the newest victory.exe.", "good");
+                var old = prefs.VictoryPick;
+                lock (prefsLock) { prefs.VictoryPick = pick is "" or "newest" || pick.StartsWith("launcher-v") || pick.StartsWith(Updater.OfficialPrefix) ? pick : ""; prefs.Save(); }
+                if (!await EnsurePicked(true))
+                {
+                    lock (prefsLock) { prefs.VictoryPick = old; prefs.Save(); }
+                }
+                else
+                    Toast(pick == "newest" ? "The game now starts with this launcher's newest victory.exe."
+                        : $"The game now starts with victory.exe {Label(Paths.PickedId(prefs) ?? pick)}. Another version has its own shader cache: Home says if a preload is needed.", "good");
             }
         }
         catch (Exception e) { Toast("Could not switch: " + e.Message, "bad"); }
@@ -321,6 +379,7 @@ sealed class Bridge : IDisposable
                     Post(Build());
                     Task.Run(() => Post(new JsonObject { ["type"] = "pc", ["pc"] = Pc.Describe() }));
                     Task.Run(SendLast);
+                    _ = RefreshRecommended();
                     Post(UpdateInfo());
                     Tick();
                     return;
@@ -383,18 +442,8 @@ sealed class Bridge : IDisposable
                     return;
                 }
                 case "play":
-                {
-                    var preload = (bool?)m["preload"] ?? false;
-                    var quick = (bool?)m["quick"] ?? false;
-                    var err = runner.Start(prefs, preload, quick ? ["VICTORY_PRELOAD_QUICK=1"] : null);
-                    if (err != null) Toast(err, "bad");
-                    else
-                    {
-                        Post(new JsonObject { ["type"] = "started", ["preload"] = preload, ["quick"] = quick });
-                        if (prefs.CloseOnPlay && !preload) form.BeginInvoke(() => form.WindowState = FormWindowState.Minimized);
-                    }
+                    _ = Play((bool?)m["preload"] ?? false, (bool?)m["quick"] ?? false);
                     return;
-                }
                 case "close":
                     if (!Runner.CloseGame((bool?)m["force"] ?? false)) Toast("The game is not running.", null);
                     return;
@@ -412,6 +461,7 @@ sealed class Bridge : IDisposable
                 case "refresh":
                     Post(Build());
                     Task.Run(SendLast);
+                    _ = RefreshRecommended();
                     return;
                 case "recent":
                     Task.Run(SendRecent);

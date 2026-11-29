@@ -53,13 +53,22 @@ static class Paths
     /// Where an older release's victory.exe is kept once downloaded.
     public static string VersionExe(string tag) => Path.Combine(Home, "versions", tag, "victory.exe");
 
-    /// The victory.exe the picked version names, if it is there: null for the newest (the default).
-    public static string? PickedVictory(VictoryLauncher.Prefs prefs) => prefs.VictoryPick switch
+    /// The release the player plays with (an id from `Updater.VictoryVersions`), or null for the
+    /// newest of this launcher's (the victory.exe updates replace) or their own: "" means the
+    /// recommended one.
+    public static string? PickedId(VictoryLauncher.Prefs prefs)
     {
-        "custom" when File.Exists(prefs.VictoryCustom) => prefs.VictoryCustom,
-        { } tag when tag.StartsWith("launcher-v") && File.Exists(VersionExe(tag)) => VersionExe(tag),
-        _ => null,
-    };
+        var id = prefs.VictoryPick == "" ? prefs.Recommended : prefs.VictoryPick;
+        return id.StartsWith("launcher-v") || id.StartsWith(Updater.OfficialPrefix + "v") ? id : null;
+    }
+
+    /// The victory.exe the picked version names, if it is there: null for the newest of this
+    /// launcher's, or while a picked release is not downloaded yet.
+    public static string? PickedVictory(VictoryLauncher.Prefs prefs)
+    {
+        if (prefs.VictoryPick == "custom") return File.Exists(prefs.VictoryCustom) ? prefs.VictoryCustom : null;
+        return PickedId(prefs) is { } id && File.Exists(VersionExe(id)) ? VersionExe(id) : null;
+    }
 
     /// The repository's build (target/release or target/diag), else, for the normal build, a
     /// victory.exe from a release put beside the launcher or beside the game: the one updates replace.
@@ -202,10 +211,13 @@ sealed class Prefs
     public string VictoryTag { get; set; } = "";
     /// When the last preload finished (UTC): runs before it say nothing about the cache now.
     public DateTime PreloadedAt { get; set; }
-    /// The victory.exe to play with: "" the newest (updates itself), a `launcher-v…` release's
-    /// (kept in versions\<tag>), or "custom" (VictoryCustom).
+    /// The victory.exe to play with: "" the recommended one (Recommended), "newest" this launcher's
+    /// newest (updates itself), a release's id (`launcher-v…` or `trustno1-v…`, kept in
+    /// versions\<id>), or "custom" (VictoryCustom).
     public string VictoryPick { get; set; } = "";
     public string VictoryCustom { get; set; } = "";
+    /// The recommended release, as this fork's main last said (launcher/recommended.txt).
+    public string Recommended { get; set; } = Updater.BuiltInRecommended;
 
     /// The VIctory-NVIDIA release the zip's victory.exe was built on, from version.json.
     public static string BundledVictoryTag()
@@ -262,6 +274,7 @@ sealed class Prefs
         ["closeOnPlay"] = CloseOnPlay,
         ["autoUpdate"] = AutoUpdate,
         ["victoryPick"] = VictoryPick,
+        ["recommended"] = Recommended,
         ["victoryCustom"] = VictoryCustom,
     };
 }
