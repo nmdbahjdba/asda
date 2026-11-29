@@ -46,7 +46,7 @@
             <g stroke="#9BE836" stroke-opacity=".18"><path d="M20 120h120M460 120h120"/></g></svg>
         </div>
         <div class="herobody">
-          <div class="eyebrow" id="heroEye">READY TO PLAY</div>
+          <div class="status" id="heroStatus" tabindex="0" aria-describedby="heroTip"><i class="sdot"></i><span class="eyebrow" id="heroEye">READY TO PLAY</span><span class="sinfo" aria-hidden="true">?</span><div class="tip" id="heroTip" role="tooltip"><b id="heroTipT"></b><span id="heroTipB"></span></div></div>
           <h1>GTA VI <span>on PC</span></h1>
           <div class="herosub" id="heroSub">VIctory-NVIDIA · your Xbox Series dump</div>
           <div class="quick" id="quick"></div>
@@ -55,6 +55,11 @@
             <button class="ghost" id="stopBtn" hidden>Close the game</button>
             <button class="ghost" id="quickBtn" title="Translates the shaders and builds only the pipelines your earlier runs used while loading (a few minutes), then starts the game. The rest are built as the game needs them.">Quick preload</button>
             <button class="ghost" id="preloadBtn" title="Builds every pipeline the game ever made: no hitches later, but it can take an hour on a new build. Stopped, it goes on from there next time.">Full preload</button>
+          </div>
+          <div class="prog" id="heroProg" hidden>
+            <div class="ptop"><span class="pwhat" id="progWhat"></span><span class="peta" id="progEta"></span></div>
+            <div class="pbar"><i id="progBar"></i></div>
+            <div class="psub" id="progSub"></div>
           </div>
           <div class="heronote" id="heroNote"></div>
         </div>
@@ -78,6 +83,12 @@
         <div class="card"><div class="k">Your PC</div><div class="v" id="cPc">…</div><div class="s" id="cPcS"></div></div>
         <div class="card" id="soundCard"><div class="k">Sound output</div><div class="v sm" id="cSound">…</div><div class="s"><button class="link" data-open="sound">Change in Windows</button></div></div>
       </div>
+
+      <div class="savebar">
+        <div class="savebar-t">Recent runs <span class="count" id="recentCount"></span></div>
+        <button class="ghost sm" data-open="logs">Logs folder</button>
+      </div>
+      <div class="runlist" id="runList"><div class="saveempty">Your runs show up here after you play.</div></div>
     </section>
 
     <!-- ============ SETTINGS ============ -->
@@ -97,13 +108,18 @@
     <!-- ============ SAVES ============ -->
     <section class="view" id="v-saves">
       <div class="pad">
-        <div class="rowhead"><div><h2>Saves</h2><div class="sub">Keep copies of your game save, switch between them, and share them as a zip. Loading one keeps the save it replaces.</div></div>
+        <div class="rowhead"><div><h2>Saves</h2><div class="sub">Your game's save slots, copies you keep, and saves to share. Loading or restoring always keeps the save it replaces.</div></div>
           <div class="acts sm"><button class="ghost sm" id="saveImport">Import zip</button><button class="ghost sm" data-open="kept">Kept saves folder</button></div></div>
-        <div class="card wide savecur">
+        <div class="card wide savehero">
           <div class="savehead">
-            <div><div class="k">Game save now</div><div class="v" id="liveSave">–</div><div class="s" id="liveSaveS"></div></div>
+            <div class="savenow"><div class="k">Game save now</div><div class="v" id="liveSave">–</div><div class="s" id="liveSaveS"></div></div>
             <form class="saveform" id="backupForm"><input id="backupName" class="search" placeholder="Name for the copy (optional)" maxlength="60" spellcheck="false" autocomplete="off"><button class="ghost sm primary" type="submit">Back up now</button></form>
           </div>
+          <div class="slotgrid" id="liveSlots"></div>
+        </div>
+        <div class="savebar">
+          <div class="savebar-t">Kept copies <span class="count" id="keptCount"></span></div>
+          <input id="saveSearch" class="search" placeholder="Search kept copies" spellcheck="false" autocomplete="off">
         </div>
         <div class="savelist" id="saveList"></div>
       </div>
@@ -157,6 +173,16 @@
   <span class="sep">·</span>
   <span>built on <button class="link" data-open="github">VIctory NVIDIA</button> by trustno1-coder</span>
 </footer>
+
+<div class="modal" id="detectModal" hidden>
+  <div class="mcard" role="dialog" aria-modal="true" aria-labelledby="detectTitle">
+    <h3 id="detectTitle">Recommended for your PC</h3>
+    <div class="sub" id="detectPc"></div>
+    <div class="dlist" id="detectList"></div>
+    <div class="sub dnote">They apply the next time the game starts, and everything can be changed again in Settings.</div>
+    <div class="acts sm mend"><button class="ghost sm" id="detectCancel">Cancel</button><button class="ghost sm primary" id="detectApply">Apply these</button></div>
+  </div>
+</div>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <script src="app.js"></script>

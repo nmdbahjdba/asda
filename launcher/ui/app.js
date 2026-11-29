@@ -77,25 +77,233 @@ function renderQuick() {
     q.append(lab, sel);
     box.append(q);
   }
+  const d = document.createElement("button");
+  d.className = "qdetect";
+  d.textContent = "Detect best settings";
+  d.title = "Reads your card, processor and memory and suggests console, resolution, DLSS and frame generation. You see the changes before they apply.";
+  d.onclick = openDetect;
+  box.append(d);
 }
 
 function fmt(n, d = 0) { return n == null || isNaN(n) ? "–" : Number(n).toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d }); }
 const consoleName = c => c === "series-s" ? "Series S" : "Series X";
 const dlssName = d => ({ quality: "DLSS Quality", balanced: "DLSS Balanced", performance: "DLSS Performance", dlaa: "DLAA", off: "no DLSS" }[d] || (d ? "DLSS " + d : "no DLSS"));
 
+// ---------- what the game is doing, read from what victory.exe prints ----------
+// [label, short line, explanation] for the status on Home; the explanation shows on hover.
+const PHASES = {
+  idle: ["READY TO PLAY", "Nothing is running.",
+    "Play starts the game. A preload first builds the shaders, so the game does not stop to make them while you play."],
+  starting: ["STARTING", "victory.exe is starting.",
+    "It checks NVIDIA's files, reads your settings and opens the game's window. Usually a few seconds."],
+  shaders: ["PRELOAD · TRANSLATING SHADERS", "The console's shaders become PC shaders.",
+    "Each of the game's ~26,000 Xbox shaders is translated once and kept in the cache. Heavy on the processor, a few minutes. Done again only when victory.exe changes."],
+  pipelines: ["PRELOAD · BUILDING PIPELINES", "Your NVIDIA driver compiles the shaders for your card.",
+    "Every pipeline earlier runs used is built ahead of time. This is the long part (up to an hour after an update): the first thousands are slow, then it speeds up. Stopped, the next preload goes on from there."],
+  library: ["PRELOAD · STORING LOADING PIPELINES", "Those needed while loading go where the game reads them at start.",
+    "So the loading screens do not stop to make them. A minute or two; the game starts right after."],
+  loading: ["LOADING", "The game is open, on the title or a loading screen.",
+    "Press A or Enter at the title screen. The live numbers start once you are in the world."],
+  playing: ["IN THE WORLD", "You are playing.",
+    "The live frame rate is below. Short stutters while it says “pipelines compiling” are the game meeting something new for the first time; they go away."],
+  warmup: ["WARM-UP RUN", "First start of a new victory.exe.",
+    "Once you are in the world the game plays for 10 seconds, then restarts by itself, once. A new version's first run otherwise stays at about 14 fps. Nothing is wrong."],
+};
+const PRELOAD = ["shaders", "pipelines", "library"];
+const prog = { phase: null, n: 0, total: 0, samples: [], warmup: false, began: 0 };
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { } },
+};
+
+function progStep(phase, total) {
+  prog.phase = phase; prog.n = 0; prog.total = total || 0; prog.samples = []; prog.began = Date.now();
+}
+// One line of victory.exe's output.
+function readLine(raw) {
+  const t = raw.trim();
+  let m;
+  if (t.startsWith("> victory play")) { progStep("starting"); prog.warmup = false; }
+  else if (t.startsWith("First start of this version of victory.exe")) prog.warmup = true;
+  else if (t.startsWith("Preloading shaders:")) progStep("shaders", +store.get("victory.shaderTotal") || 0);
+  else if ((m = t.match(/^(\d+) shaders in the cache, (\d+) do not translate, (\d+) s$/))) {
+    store.set("victory.shaderTotal", m[1]); prog.n = prog.total = +m[1];
+  }
+  else if ((m = t.match(/^(\d+) shaders in the cache, (\d+) s$/))) { if (prog.phase !== "shaders") progStep("shaders", +store.get("victory.shaderTotal") || 0); sample(+m[1], +m[2]); }
+  else if ((m = t.match(/^(\d+) pipelines known, .*?; (\d+) to make/))) progStep("pipelines", +m[2]);
+  else if ((m = t.match(/^(\d+) of (\d+), (\d+) s$/))) { if (prog.phase !== "pipelines") progStep("pipelines", +m[2]); prog.total = +m[2]; sample(+m[1], +m[3]); }
+  else if ((m = t.match(/^into the pipeline library: (\d+) pipelines/))) progStep("library", +m[1]);
+  else if ((m = t.match(/^(\d+) of (\d+) in the library, (\d+) s$/))) { if (prog.phase !== "library") progStep("library", +m[2]); prog.total = +m[2]; sample(+m[1], +m[3]); }
+  else if (/^(Shaders preloaded in|The preload stopped|The preload did not start)/.test(t)) progStep("starting");
+}
+function sample(n, secs) {
+  prog.n = n;
+  prog.samples.push([secs, n]);
+  if (prog.samples.length > 200) prog.samples.shift();
+}
+// Pieces per second over the last two minutes of the tool's own clock: the rate changes a lot
+// (the first pipelines are the slow ones), so not the average since the start.
+function rate() {
+  const s = prog.samples;
+  if (s.length < 2) return 0;
+  const last = s[s.length - 1];
+  let i = s.length - 2;
+  while (i > 0 && last[0] - s[i - 1][0] <= 120) i--;
+  const [t0, n0] = s[i];
+  return last[0] > t0 ? (last[1] - n0) / (last[0] - t0) : 0;
+}
+function minutesText(secs) {
+  if (secs < 60) return "less than a minute";
+  const m = Math.round(secs / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+}
+function phase() {
+  if (!state.busy) return "idle";
+  if (PRELOAD.includes(prog.phase)) return prog.phase;
+  if (state.running) {
+    if (prog.warmup) return "warmup";
+    const n = state.live && state.live.now;
+    return n && n.draws >= 3000 ? "playing" : "loading";
+  }
+  return "starting";
+}
+function renderStatus() {
+  const ph = phase();
+  const [label, title, body] = PHASES[ph];
+  $("#heroEye").textContent = label;
+  $("#heroTipT").textContent = title;
+  $("#heroTipB").textContent = body;
+  const st = $("#heroStatus");
+  st.classList.toggle("work", ["starting", "loading", ...PRELOAD].includes(ph));
+  st.classList.toggle("warm", ph === "warmup");
+  $("span", $("#playBtn")).textContent = PRELOAD.includes(ph) ? "Preloading…" : state.running ? "Playing" : state.busy ? "Starting…" : "Play";
+
+  const box = $("#heroProg");
+  box.hidden = !PRELOAD.includes(ph);
+  if (box.hidden) return;
+  const what = { shaders: "Translating shaders", pipelines: "Building pipelines", library: "Storing loading pipelines" }[ph];
+  const known = prog.total > 0;
+  const pct = known ? Math.min(100, prog.n / prog.total * 100) : 0;
+  box.classList.toggle("indef", !known);
+  $("#progBar").style.width = pct.toFixed(1) + "%";
+  $("#progWhat").textContent = known ? `${what} · ${fmt(prog.n)} of ${fmt(prog.total)} · ${pct.toFixed(0)}%` : `${what} · ${fmt(prog.n)}`;
+  const r = rate();
+  $("#progEta").textContent = !known || prog.n >= prog.total ? "" : r > 0 ? "about " + minutesText((prog.total - prog.n) / r) + " left" : "estimating…";
+  const last = prog.samples.length ? prog.samples[prog.samples.length - 1][0] : 0;
+  $("#progSub").textContent = [r > 0 ? `${fmt(r * 60)} per minute now` : "", last ? `${minutesText(last)} so far in this step` : "",
+    ph === "pipelines" ? "speeds up after the first few thousand" : ""].filter(Boolean).join(" · ");
+}
+
+// ---------- detect the settings for this PC ----------
+const optText = (key, v) => { const it = item(key); const o = it && it.values.find(([x]) => x === v); return o ? o[1] : (v === "" ? "Off" : v); };
+function recommend(pc) {
+  const g = (pc.gpu || "").toUpperCase(), vram = pc.vramGb || 0, ram = pc.ramGb || 0, threads = pc.threads || 0;
+  const rtx = /RTX/.test(g);
+  const m = g.match(/RTX\s*(\d)0\d0/);
+  const gen = m ? +m[1] * 10 : 0;
+  const strong = vram >= 10 && ram >= 24 && threads >= 8;
+  const con = strong ? "series-x" : "series-s";
+  const rec = [["VICTORY_MENU_CONSOLE", con, strong
+    ? `${vram} GB of video memory and ${ram} GB of RAM run the full Series X detail.`
+    : `Series S is much lighter, a better fit for ${vram} GB of video memory${ram < 24 ? ` and ${ram} GB of RAM` : ""}.`]];
+  if (con === "series-x") rec.push(["VICTORY_MENU_RES", vram >= 10 ? "1440" : "1080to1440", vram >= 10
+    ? "1440p. 4K costs far more for little gain while the processor holds the game back."
+    : "Drawn at 1080p and shown at 1440p: easier on video memory."]);
+  rec.push(["VICTORY_MENU_DLSS", rtx ? (con === "series-x" ? "performance" : "quality") : "off", rtx
+    ? (con === "series-x" ? "The processor is what holds the game back: DLSS Performance frees the card for little cost to the picture." : "DLSS Quality keeps Series S's small picture sharp.")
+    : "No RTX card: the game's own upscaler is used."]);
+  const fg = rtx && gen >= 40 ? "2" : "0";
+  rec.push(["VICTORY_MENU_FRAMEGEN", fg, fg === "2"
+    ? `RTX ${gen} series: DLSS frame generation 2× doubles what you see. More than 2× adds input lag at this frame rate.`
+    : rtx ? "DLSS frame generation needs an RTX 40 or later." : "Off on this card."]);
+  rec.push(["VICTORY_MENU_FPS", "1000", "No limit: the game stays under 60 anyway, and a cap only adds waiting."]);
+  rec.push(["VICTORY_BVH_BUILDER", "", "Ray tracing off: on this build it costs more than half the frame rate."]);
+  return rec.filter(([k]) => item(k));
+}
+let detected = null;
+function openDetect() {
+  const pc = state.pc;
+  if (!pc || !pc.gpu) { toast("Still reading your PC; try again in a moment.", null); return; }
+  detected = recommend(pc);
+  $("#detectPc").textContent = `${pc.gpu} · ${pc.vramGb || "?"} GB · ${(pc.cpu || "").replace(/\s+\d+-Core Processor/i, "")} (${pc.threads} threads) · ${pc.ramGb} GB RAM`;
+  const list = $("#detectList");
+  list.innerHTML = "";
+  for (const [key, v, why] of detected) {
+    const now = value(key), same = now === v;
+    const row = document.createElement("div");
+    row.className = "drow" + (same ? " same" : "");
+    row.innerHTML = `<div class="dk"></div><div class="dv"></div><div class="dw"></div>`;
+    $(".dk", row).textContent = (item(key).label || key).replace(/^Resolution.*/, "Resolution");
+    $(".dv", row).innerHTML = same ? "" : `<s></s>`;
+    if (!same) $(".dv s", row).textContent = optText(key, now);
+    $(".dv", row).append(document.createTextNode((same ? "Already " : "→ ") + optText(key, v)));
+    $(".dw", row).textContent = why;
+    list.append(row);
+  }
+  $("#detectApply").disabled = detected.every(([k, v]) => value(k) === v);
+  $("#detectModal").hidden = false;
+  $("#detectApply").focus();
+}
+$("#detectCancel").onclick = () => { $("#detectModal").hidden = true; };
+$("#detectModal").onclick = e => { if (e.target.id === "detectModal") $("#detectModal").hidden = true; };
+document.addEventListener("keydown", e => { if (e.key === "Escape") $("#detectModal").hidden = true; });
+$("#detectApply").onclick = () => {
+  for (const [key, v] of detected || []) if (value(key) !== v) set(key, v);
+  $("#detectModal").hidden = true;
+  toast("Settings for your PC applied. They take effect the next time the game starts.", "good");
+};
+
+// ---------- recent runs ----------
+const END = {
+  running: ["RUNNING", "This run is going on now."],
+  closed: ["CLOSED", "The game was closed normally."],
+  warmup: ["WARM-UP RESTART", "First start of a new victory.exe: it played a little and restarted itself, as planned."],
+  restarted: ["RESTARTED", "Restarted from the F1 menu to apply a setting."],
+  crashed: ["CRASHED", "victory.exe stopped with an error: the log's end says why."],
+  stopped: ["STOPPED", "The log ends without the game closing: it was ended from outside or stopped suddenly."],
+};
+function renderRecent() {
+  const runs = state.recent;
+  if (!runs) return;
+  $("#recentCount").textContent = runs.length;
+  const list = $("#runList");
+  list.innerHTML = "";
+  if (!runs.length) { list.innerHTML = `<div class="saveempty">Your runs show up here after you play.</div>`; return; }
+  for (const r of runs) {
+    const row = document.createElement("div");
+    row.className = "run";
+    row.innerHTML = `<div class="rfps"><b></b><span>FPS</span></div><div class="rbody"><div class="rt"><span class="rw"></span></div><div class="rm"></div></div>
+      <div class="acts sm"><button class="ghost sm" data-a="open" title="Open the whole log in Notepad">Open log</button><button class="ghost sm" data-a="folder" title="Show the file in its folder">Show</button></div>`;
+    $(".rfps b", row).textContent = r.median != null ? fmt(r.median, 1) : "–";
+    $(".rw", row).textContent = r.started || r.file;
+    const [tag, tip] = END[r.end] || END.stopped;
+    $(".rt", row).insertAdjacentHTML("beforeend", `<span class="tag end-${r.end || "stopped"}"></span>`);
+    $(".rt .tag", row).textContent = tag;
+    $(".rt .tag", row).title = tip;
+    $(".rm", row).textContent = [
+      r.minutes != null ? (r.minutes < 1 ? "under a minute" : minutesText(r.minutes * 60)) : "",
+      r.console ? consoleName(r.console) : "", r.dlss ? dlssName(r.dlss) : "",
+      r.framegen && r.framegen !== "0" ? `frame gen ${r.framegen}×` : "",
+      r.median != null ? `worst 10% ${fmt(r.low, 1)} · ${fmt(r.draws)} draws` : "did not reach the world",
+      sizeText(r.bytes),
+    ].filter(Boolean).join(" · ");
+    $("[data-a=open]", row).onclick = () => send("openLog", { name: r.file, how: "open" });
+    $("[data-a=folder]", row).onclick = () => send("openLog", { name: r.file, how: "folder" });
+    list.append(row);
+  }
+}
+
 function renderHome() {
   renderQuick();
   const play = $("#playBtn"), stop = $("#stopBtn"), pre = $("#preloadBtn");
-  const eye = $("#heroEye"), note = $("#heroNote");
+  const note = $("#heroNote");
   const gameOk = state.prefs.gameFound;
   play.disabled = state.busy || !gameOk || !state.build.release && state.prefs.build !== "diag";
   pre.disabled = play.disabled;
   $("#quickBtn").disabled = play.disabled;
   renderUpdPill();
   stop.hidden = !state.busy;
-  eye.classList.toggle("busy", state.busy);
-  eye.textContent = state.running ? "GAME RUNNING" : state.busy ? "STARTING…" : "READY TO PLAY";
-  $("span", play).textContent = state.running ? "Playing" : state.busy ? "Starting…" : "Play";
+  renderStatus();
   note.textContent = !gameOk ? "Pick game_scarlett_master.exe in Settings › Launcher."
     : !state.build.release ? "victory.exe not found: put it beside the launcher or the game."
     : !state.build.dlss && value("VICTORY_MENU_DLSS") !== "off" ? "No DLSS files: the game starts with its own upscaler." : "";
@@ -138,6 +346,7 @@ function renderHome() {
     $("#cPcS").textContent = `${pc.vramGb ? pc.vramGb + " GB · " : ""}${(pc.cpu || "").replace(/\s+\d+-Core Processor/i, "")} · ${pc.ramGb} GB RAM`;
   }
   $("#cSound").textContent = pc.audio || "–";
+  renderRecent();
 }
 
 // ---------- charts ----------
@@ -357,6 +566,7 @@ function appendOut(lines) {
   const out = $("#out");
   const atEnd = out.scrollTop + out.clientHeight >= out.scrollHeight - 20;
   for (const l of lines) {
+    for (const part of (l.text || "").split("\n")) if (part) readLine(part);
     const s = document.createElement("span");
     if (l.kind) s.className = l.kind;
     s.textContent = l.text;
@@ -365,6 +575,7 @@ function appendOut(lines) {
   while (out.childNodes.length > 3000) out.firstChild.remove();
   if (atEnd) out.scrollTop = out.scrollHeight;
   if (!$("#v-console").classList.contains("on")) $("#outDot").hidden = false;
+  renderStatus();
 }
 
 function toast(text, kind) {
@@ -377,35 +588,87 @@ function toast(text, kind) {
 
 // ---------- saves ----------
 const sizeText = b => b >= 1 << 20 ? (b / (1 << 20)).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
+const saveUi = { open: new Set(), query: "" };
+const gameBusy = () => state.running || state.busy;
+const slotLabel = s => s.auto ? "Autosave" : `Slot ${s.number + 1}`;
+// An autosave's title starts with the game's own "(Autosave)" in its language: the label says it.
+const slotTitle = s => (s.auto ? (s.title || "").replace(/^\(.*?\)\s*/, "") : s.title) || "(no title)";
+const madeByLauncher = k => /^(Before loading|Before restoring) /.test(k.name);
+
+// One slot as a tile; `restore` (a kept copy's id) adds its button.
+function slotTile(s, newest, restore) {
+  const t = document.createElement("div");
+  t.className = "slot" + (newest ? " newest" : "");
+  t.innerHTML = `<div class="lbl"><span class="sl"></span></div><div class="tt"></div><div class="dt"></div>`;
+  $(".sl", t).textContent = slotLabel(s);
+  if (newest) $(".lbl", t).insertAdjacentHTML("beforeend", `<span class="tag new">LATEST</span>`);
+  $(".tt", t).textContent = slotTitle(s);
+  $(".tt", t).title = s.title || "";
+  $(".dt", t).textContent = `${s.saved} · ${sizeText(s.bytes)}`;
+  if (restore) {
+    const b = document.createElement("button");
+    b.className = "ghost sm restore";
+    b.textContent = "Restore this slot";
+    b.title = "Puts only this slot into the game's save, as it was in this copy. Your other slots stay; the game's save is kept as a copy first.";
+    b.onclick = () => {
+      if (gameBusy()) { toast("Close the game first: it writes its save while it runs.", "bad"); return; }
+      if (confirm(`Restore "${s.title}" (${slotLabel(s)}) into the game's save?\n\nOnly this slot changes. The game's current save is kept as a copy first.`))
+        send("saveSlot", { id: restore, container: s.container });
+    };
+    t.append(b);
+  }
+  return t;
+}
+
+function fillSlots(grid, slots, restore) {
+  grid.innerHTML = "";
+  if (!slots || !slots.length) { grid.innerHTML = `<div class="slotempty">No slots found in this save.</div>`; return; }
+  slots.forEach((s, i) => grid.append(slotTile(s, i === 0, restore)));
+}
+
 function renderSaves() {
   const sv = state.saves;
   if (!sv) return;
   const live = sv.live || {};
-  $("#liveSave").textContent = live.exists ? "Changed " + (live.changed || "?") : "No save yet";
-  $("#liveSaveS").textContent = live.exists ? `${live.files} files · ${sizeText(live.bytes)}` : "Play once and save in the game.";
+  const slots = live.slots || [];
+  $("#liveSave").textContent = !live.exists ? "No save yet" : slots.length ? slotTitle(slots[0]) : "Changed " + (live.changed || "?");
+  $("#liveSaveS").textContent = live.exists
+    ? [slots.length ? "Last saved " + slots[0].saved : "Changed " + (live.changed || "?"), `${slots.length} slot${slots.length === 1 ? "" : "s"}`, sizeText(live.bytes)].join(" · ")
+    : "Play once and save in the game.";
+  fillSlots($("#liveSlots"), live.exists ? slots : [], null);
+  $("#liveSlots").hidden = !live.exists;
+
+  const kept = sv.kept || [];
+  $("#keptCount").textContent = kept.length;
+  const q = saveUi.query.trim().toLowerCase();
+  const shown = q ? kept.filter(k => [k.name, k.note, ...(k.slots || []).map(s => s.title)].join(" ").toLowerCase().includes(q)) : kept;
   const list = $("#saveList");
   list.innerHTML = "";
-  if (!sv.kept.length) {
+  if (!kept.length || !shown.length) {
     const e = document.createElement("div");
     e.className = "saveempty";
-    e.textContent = "No kept saves yet. Back up the game's save, or import a zip someone shared.";
+    e.textContent = kept.length ? "No kept copy matches." : "No kept copies yet. Back up the game's save above, or import a zip someone shared.";
     list.append(e);
     return;
   }
-  for (const k of sv.kept) {
-    const row = document.createElement("div");
-    row.className = "saveitem";
-    row.innerHTML = `<div class="ico"><svg viewBox="0 0 24 24"><path d="M5 3h11l3 3v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/></svg></div>
-      <div class="body"><div class="nm"></div><div class="meta"></div></div>
-      <div class="acts"><button class="ghost sm primary" data-a="load">Load</button><button class="ghost sm" data-a="rename">Rename</button><button class="ghost sm" data-a="export">Export</button><button class="ghost sm danger" data-a="delete">Delete</button></div>`;
-    $(".nm", row).textContent = k.name;
-    $(".meta", row).textContent = [k.made, sizeText(k.bytes), k.note].filter(Boolean).join(" · ");
-    $("[data-a=load]", row).onclick = () => {
-      if (state.running || state.busy) { toast("Close the game first: it writes its save while it runs.", "bad"); return; }
-      if (confirm(`Load "${k.name}"? The game's current save is kept as a copy first.`)) send("saveLoad", { id: k.id });
+  for (const k of shown) {
+    const open = saveUi.open.has(k.id);
+    const item = document.createElement("div");
+    item.className = "saveitem" + (open ? " open" : "") + (madeByLauncher(k) ? " mine" : "");
+    item.innerHTML = `<div class="row"><div class="ico"><svg viewBox="0 0 24 24"><path d="M5 3h11l3 3v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/></svg></div>
+      <div class="body"><div class="nm"><span class="t"></span></div><div class="meta"></div></div>
+      <div class="acts"><button class="ghost sm primary" data-a="load" title="Make this whole copy the game's save">Load</button><button class="ghost sm" data-a="rename">Rename</button><button class="ghost sm" data-a="export" title="Save as a zip to share">Export</button><button class="ghost sm danger" data-a="delete">Delete</button>
+      <button class="chev" data-a="slots" title="Slots in this copy"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div></div>`;
+    $(".nm .t", item).textContent = k.name;
+    if (madeByLauncher(k)) $(".nm", item).insertAdjacentHTML("beforeend", `<span class="tag def">AUTO COPY</span>`);
+    const ks = k.slots || [];
+    $(".meta", item).textContent = [k.made, ks.length ? `${ks.length} slot${ks.length === 1 ? "" : "s"}` : "", ks.length ? "latest: " + slotTitle(ks[0]) : "", sizeText(k.bytes), k.note].filter(Boolean).join(" · ");
+    $("[data-a=load]", item).onclick = () => {
+      if (gameBusy()) { toast("Close the game first: it writes its save while it runs.", "bad"); return; }
+      if (confirm(`Load "${k.name}"? Every slot of the game's save is replaced by this copy's. The game's current save is kept as a copy first.`)) send("saveLoad", { id: k.id });
     };
-    $("[data-a=rename]", row).onclick = () => {
-      const nm = $(".nm", row);
+    $("[data-a=rename]", item).onclick = () => {
+      const nm = $(".nm .t", item);
       const input = document.createElement("input");
       input.value = k.name; input.maxLength = 60;
       nm.replaceChildren(input); input.focus(); input.select();
@@ -413,9 +676,17 @@ function renderSaves() {
       input.onkeydown = e => { if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); };
       input.onblur = () => done(true);
     };
-    $("[data-a=export]", row).onclick = () => send("saveExport", { id: k.id, name: k.name });
-    $("[data-a=delete]", row).onclick = () => { if (confirm(`Delete "${k.name}"? It goes to the Recycle Bin.`)) send("saveDelete", { id: k.id }); };
-    list.append(row);
+    $("[data-a=export]", item).onclick = () => send("saveExport", { id: k.id, name: k.name });
+    $("[data-a=delete]", item).onclick = () => { if (confirm(`Delete "${k.name}"? It goes to the Recycle Bin.`)) send("saveDelete", { id: k.id }); };
+    $("[data-a=slots]", item).onclick = () => { open ? saveUi.open.delete(k.id) : saveUi.open.add(k.id); renderSaves(); };
+    if (open) {
+      const more = document.createElement("div");
+      more.className = "more";
+      more.innerHTML = `<div class="slotgrid"></div><div class="hint">Restore one slot to bring back a single mission without touching your other slots.</div>`;
+      fillSlots($(".slotgrid", more), ks, k.id);
+      item.append(more);
+    }
+    list.append(item);
   }
 }
 $("#backupForm").onsubmit = e => {
@@ -424,6 +695,7 @@ $("#backupForm").onsubmit = e => {
   $("#backupName").value = "";
 };
 $("#saveImport").onclick = () => send("saveImport");
+$("#saveSearch").oninput = e => { saveUi.query = e.target.value; renderSaves(); };
 
 // ---------- messages ----------
 let closeAsked = 0;
@@ -443,7 +715,8 @@ function onMessage(m) {
       renderHome();
       break;
     case "started": toast(m.preload ? (m.quick ? "Quick preload; the game starts right after." : "Full preload; the game starts right after.") : "Starting the game…", "good"); break;
-    case "ended": if (m.code && m.code !== 0) toast(`victory.exe exited with code ${m.code}. See the Output tab.`, "bad"); break;
+    case "recent": state.recent = m.runs || []; renderRecent(); break;
+    case "ended": prog.warmup = false; prog.phase = null; renderStatus(); if (m.code && m.code !== 0) toast(`victory.exe exited with code ${m.code}. See the Output tab.`, "bad"); break;
     case "out": appendOut(m.lines || []); break;
     case "toast": toast(m.text, m.kind); break;
     case "saves": state.saves = m; renderSaves(); break;
@@ -490,13 +763,23 @@ function demoAnswer(m) {
       onMessage({ type: "pc", pc: { gpu: "NVIDIA GeForce RTX 5070", vramGb: 12, cpu: "AMD Ryzen 5 5600 6-Core Processor", threads: 12, ramGb: 40, audio: "Speakers (Realtek)" } });
       onMessage({ type: "last", session: { console: "series-x", dlss: "performance", framegen: "3", median: 11.2, low: 7.6, high: 13.4, draws: 8400, fgRatio: 3, card: 47, when: "Nov 28, 13:40", points: pts } });
       onMessage({ type: "state", running: true, busy: true, live: { console: "series-x", dlss: "balanced", fgRatio: 3, card: 52, now: { fps: 11.8, ms: 84, draws: 8120, dropped: 190, making: 0 }, points: pts.slice(-60) } });
+      onMessage({ type: "recent", runs: [
+        { file: "victory-nvidia-play-20261129-020514-30076.log", started: "2026-11-29 02:05", minutes: 18.5, bytes: 20297871, console: "series-x", dlss: "balanced", framegen: "2", median: 12.7, low: 9.1, draws: 7077, end: "closed" },
+        { file: "victory-nvidia-play-20261129-003146-13760.log", started: "2026-11-29 00:31", minutes: 93.4, bytes: 11101944, console: "series-x", dlss: "balanced", framegen: "2", median: null, end: "warmup" },
+        { file: "victory-nvidia-play-20261128-210552-12076.log", started: "2026-11-28 21:05", minutes: 186.2, bytes: 134702766, console: "series-s", dlss: "quality", framegen: "2", median: 14.2, low: 10.4, draws: 6120, end: "closed" },
+        { file: "victory-nvidia-play-20261128-191503-29792.log", started: "2026-11-28 19:15", minutes: 0.6, bytes: 840000, console: "series-x", dlss: "balanced", framegen: "3", median: null, end: "crashed" } ] });
       onMessage({ type: "out", lines: [{ text: "> victory play \"C:\\...\\game_scarlett_master.exe\"\n", kind: "cmd" }, { text: "Log: %LOCALAPPDATA%\\victory\\logs\\victory-nvidia-play-20261128.log\n" }] });
     });
   } else if (m.cmd === "set") { /* kept in state already */ }
   else if (m.cmd === "prefs") { Object.assign(state.prefs, m); render(); }
-  else if (m.cmd === "saves") at(() => onMessage({ type: "saves", live: { exists: true, files: 28, bytes: 1250000, changed: "2026-11-28 16:40" }, kept: [
-    { id: "a", name: "Mandy Save", note: "Imported from Mandy Save.zip", made: "2026-11-28 16:02", bytes: 1180000, files: 26 },
-    { id: "b", name: "Before the heist", note: "", made: "2026-11-27 22:15", bytes: 1100000, files: 24 } ] }));
+  else if (m.cmd === "saves") {
+    const sl = (n, title, saved, auto) => ({ container: "SARC" + String(n).padStart(4, "0"), number: n, title, saved, auto: !!auto, bytes: 280000 + n * 3000 });
+    const now = [sl(15, "(Autosave) Nervous? Go Fishing", "2026-11-28 20:10", 1), sl(4, "Nervous? Go Fishing", "2026-11-28 16:44"), sl(2, "Unwanted Attention", "2026-11-25 17:48"), sl(1, "Gone Fishing", "2026-11-25 07:40"), sl(0, "Gone Fishing", "2026-11-25 05:31")];
+    at(() => onMessage({ type: "saves", live: { exists: true, files: 21, bytes: 1440000, changed: "2026-11-28 20:56", slots: now }, kept: [
+      { id: "c", name: "Before restoring Unwanted Attention", note: "Made by the launcher when one slot of another save was restored.", made: "2026-11-28 21:05", bytes: 1440000, files: 21, slots: now },
+      { id: "a", name: "Mandy Save", note: "Imported from Mandy Save.zip", made: "2026-11-28 16:02", bytes: 1180000, files: 18, slots: [sl(3, "Highway Robbery", "2026-11-27 23:12"), sl(15, "(Autosave) Highway Robbery", "2026-11-27 23:40", 1)] },
+      { id: "b", name: "Before the heist", note: "", made: "2026-11-27 22:15", bytes: 1100000, files: 15, slots: [sl(2, "Unwanted Attention", "2026-11-25 17:48"), sl(1, "Gone Fishing", "2026-11-25 07:40")] } ] }));
+  }
   else toast(`(demo) ${m.cmd}`, null);
 }
 

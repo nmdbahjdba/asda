@@ -115,6 +115,59 @@ static partial class Stats
         catch (Exception e) { o["error"] = e.Message; }
         return o;
     }
+
+    // victory-nvidia-play-20261129-020514-30076.log: the start's local time and the process id.
+    [GeneratedRegex(@"-(\d{8}-\d{6})-(\d+)\.log$")]
+    private static partial Regex LogName();
+    [GeneratedRegex(@"^[\w.-]+\.log$")]
+    private static partial Regex SafeLogName();
+
+    /// A log of this launcher's folder by its file name, or null (never a path from elsewhere).
+    public static string? LogPath(string name)
+    {
+        if (!SafeLogName().IsMatch(name)) return null;
+        var path = Path.Combine(Paths.Logs, name);
+        return File.Exists(path) ? path : null;
+    }
+
+    /// The last runs, newest first: when, how long, the settings, the frame rate in the world and
+    /// how the run ended (as its log's last lines say).
+    public static JsonArray Recent(int count, bool running)
+    {
+        var list = new JsonArray();
+        FileInfo[] files;
+        try { files = new DirectoryInfo(Paths.Logs).GetFiles("*.log").OrderByDescending(f => f.LastWriteTimeUtc).Take(count).ToArray(); }
+        catch { return list; }
+        for (var i = 0; i < files.Length; i++)
+        {
+            var f = files[i];
+            var run = Session(f.FullName, 6L << 20);
+            run.Remove("points");
+            // The name's time is UTC, as the log's own lines are.
+            var started = LogName().Match(f.Name) is { Success: true } n
+                && DateTime.TryParseExact(n.Groups[1].Value, "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var s)
+                ? s : f.CreationTimeUtc;
+            run["started"] = started.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+            run["minutes"] = Math.Max(0, Math.Round((f.LastWriteTimeUtc - started).TotalMinutes, 1));
+            run["bytes"] = f.Length;
+            string end;
+            try
+            {
+                var tail = Tail(f.FullName, 64 << 10);
+                end = i == 0 && running ? "running"
+                    : tail.Contains("panicked") ? "crashed"
+                    : tail.Contains("warmed up; the game starts again") ? "warmup"
+                    : tail.Contains("settings menu: restarting") ? "restarted"
+                    : tail.Contains("ending the title") ? "closed"
+                    : "stopped";
+            }
+            catch { end = "stopped"; }
+            run["end"] = end;
+            list.Add(run);
+        }
+        return list;
+    }
 }
 
 /// This PC: the card, the processor, memory, Windows and the sound output (the game plays to

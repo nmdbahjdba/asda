@@ -185,7 +185,10 @@ sealed class Bridge : IDisposable
     {
         if (Stats.NewestLog() is { } log)
             Post(new JsonObject { ["type"] = "last", ["session"] = Stats.Session(log, 48L << 20) });
+        SendRecent();
     }
+
+    void SendRecent() => Post(new JsonObject { ["type"] = "recent", ["runs"] = Stats.Recent(8, Runner.GameRunning()) });
 
     JsonObject Settings() => new() { ["type"] = "settings", ["values"] = SettingsFile.Load().ToJson() };
 
@@ -306,6 +309,17 @@ sealed class Bridge : IDisposable
                     Post(Build());
                     Task.Run(SendLast);
                     return;
+                case "recent":
+                    Task.Run(SendRecent);
+                    return;
+                case "openLog":
+                {
+                    var path = Stats.LogPath((string?)m["name"] ?? "");
+                    if (path == null) { Toast("That log is not there any more.", null); return; }
+                    if ((string?)m["how"] == "folder") Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+                    else Process.Start(new ProcessStartInfo("notepad.exe", $"\"{path}\"") { UseShellExecute = true });
+                    return;
+                }
                 case "saves":
                     Task.Run(() => Post(Saves.Describe()));
                     return;
@@ -321,6 +335,14 @@ sealed class Bridge : IDisposable
                     if (GameBusy) { Toast("Close the game first: it writes its save while it runs.", "bad"); return; }
                     var name = Saves.Load((string?)m["id"] ?? "");
                     Toast($"\"{name}\" is the game's save now. The one before it was kept.", "good");
+                    Post(Saves.Describe());
+                    return;
+                }
+                case "saveSlot":
+                {
+                    if (GameBusy) { Toast("Close the game first: it writes its save while it runs.", "bad"); return; }
+                    var title = Saves.RestoreSlot((string?)m["id"] ?? "", (string?)m["container"] ?? "");
+                    Toast($"\"{title}\" is back in the game's save. The save before it was kept.", "good");
                     Post(Saves.Describe());
                     return;
                 }

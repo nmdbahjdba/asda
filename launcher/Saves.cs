@@ -61,6 +61,108 @@ static partial class Saves
             ["made"] = meta.Made,
         }.ToJsonString(Options));
 
+    // ---------- slots ----------
+    // Under a save folder: <user>\<provider>\<container>\v<N>\{0, 1, manifest}, as victory's
+    // XGameSave writes them (the highest v<N> is the container; a `.new` one is half made). The
+    // title's slots are the containers named SARC0000, SARC0001... Blob 0 is the game's data
+    // (compressed and encrypted, never read here past its plain ASAV header), blob 1 the game's
+    // own plain header: size, a hash, the time (Unix seconds at 0x10) and the save's title, the
+    // mission's name (UTF-16 at 0x24). The ASAV header of blob 0 has a byte at 0x152 the title
+    // sets on its autosave.
+
+    sealed record SlotInfo(string Container, string Dir, int Number, string Title, bool Auto, DateTime Saved, long Bytes);
+
+    /// A container's committed version folders, highest first.
+    static IEnumerable<(int N, string Dir)> Versions(string container) =>
+        Directory.EnumerateDirectories(container)
+            .Select(d => (Name: Path.GetFileName(d), Dir: d))
+            .Where(x => x.Name.Length > 1 && x.Name[0] == 'v' && x.Name[1..].All(char.IsAsciiDigit))
+            .Select(x => (int.Parse(x.Name[1..]), x.Dir))
+            .OrderByDescending(x => x.Item1);
+
+    /// The container name a version's manifest holds first (a u32 length, then the bytes).
+    static string? ManifestName(string version)
+    {
+        try
+        {
+            var m = File.ReadAllBytes(Path.Combine(version, "manifest"));
+            if (m.Length < 4) return null;
+            var n = BitConverter.ToInt32(m, 0);
+            return n > 0 && 4 + n <= m.Length ? System.Text.Encoding.UTF8.GetString(m, 4, n) : null;
+        }
+        catch { return null; }
+    }
+
+    static List<SlotInfo> Slots(string saves)
+    {
+        var slots = new List<SlotInfo>();
+        if (!Directory.Exists(saves)) return slots;
+        foreach (var user in Directory.EnumerateDirectories(saves).Where(d => UserFolder().IsMatch(Path.GetFileName(d))))
+        foreach (var provider in Directory.EnumerateDirectories(user))
+        foreach (var container in Directory.EnumerateDirectories(provider))
+        {
+            try
+            {
+                var top = Versions(container).FirstOrDefault();
+                if (top.Dir == null) continue;
+                var name = ManifestName(top.Dir);
+                if (name is not { Length: 8 } || !name.StartsWith("SARC") || !int.TryParse(name[4..], out var number)) continue;
+                var head = File.ReadAllBytes(Path.Combine(top.Dir, "1"));
+                if (head.Length < 0x28) continue;
+                var saved = DateTimeOffset.FromUnixTimeSeconds(BitConverter.ToUInt32(head, 0x10)).LocalDateTime;
+                var end = 0x24;
+                while (end + 1 < head.Length && (head[end] != 0 || head[end + 1] != 0)) end += 2;
+                var title = System.Text.Encoding.Unicode.GetString(head, 0x24, end - 0x24).Trim();
+                var auto = false;
+                var data = Path.Combine(top.Dir, "0");
+                using (var f = File.OpenRead(data))
+                {
+                    var asav = new byte[0x170];
+                    if (f.Read(asav, 0, asav.Length) == asav.Length && asav[0] == 'A' && asav[1] == 'S' && asav[2] == 'A' && asav[3] == 'V')
+                        auto = asav[0x152] != 0;
+                }
+                slots.Add(new SlotInfo(name, Path.GetRelativePath(saves, container), number, title, auto, saved, new FileInfo(data).Length));
+            }
+            catch { }
+        }
+        return slots.OrderByDescending(s => s.Saved).ToList();
+    }
+
+    static JsonArray SlotsJson(string saves) => new(Slots(saves).Select(s => (JsonNode)new JsonObject
+    {
+        ["container"] = s.Container,
+        ["number"] = s.Number,
+        ["title"] = s.Title,
+        ["auto"] = s.Auto,
+        ["saved"] = s.Saved.ToString("yyyy-MM-dd HH:mm"),
+        ["bytes"] = s.Bytes,
+    }).ToArray());
+
+    /// Puts one slot of a kept save into the game's save, as the game's next version of that
+    /// slot: its files are copied unchanged, so the game reads it as it wrote it. The game's save
+    /// goes first into a kept copy. Its other slots stay as they are.
+    public static string RestoreSlot(string id, string container)
+    {
+        var folder = Folder(id);
+        var meta = ReadMeta(folder);
+        var slot = Slots(Path.Combine(folder, "saves")).FirstOrDefault(s => s.Container == container)
+            ?? throw new InvalidOperationException("That save has no such slot.");
+        var from = Versions(Path.Combine(folder, "saves", slot.Dir)).First().Dir;
+        if (IsSave(Live)) Backup($"Before restoring {slot.Title}", "Made by the launcher when one slot of another save was restored.");
+        var target = Path.Combine(Live, slot.Dir);
+        Directory.CreateDirectory(target);
+        // Above every v<N> there, folder or not, as victory numbers its next version.
+        var next = Directory.EnumerateFileSystemEntries(target).Select(Path.GetFileName)
+            .Where(n => n!.Length > 1 && n[0] == 'v' && n[1..].All(char.IsAsciiDigit))
+            .Select(n => long.Parse(n![1..])).DefaultIfEmpty(0).Max() + 1;
+        // Made beside, then one rename commits it, as victory commits a version.
+        var staged = Path.Combine(target, $"v{next}.new");
+        TryDelete(staged);
+        CopyTree(from, staged);
+        Directory.Move(staged, Path.Combine(target, $"v{next}"));
+        return slot.Title;
+    }
+
     /// The page's view: the game's save and the kept copies, newest first.
     public static JsonObject Describe()
     {
@@ -81,6 +183,7 @@ static partial class Saves
                     ["made"] = dir.Meta.Made.ToString("yyyy-MM-dd HH:mm"),
                     ["bytes"] = b,
                     ["files"] = n,
+                    ["slots"] = SlotsJson(Path.Combine(dir.Dir, "saves")),
                 });
             }
         }
@@ -94,6 +197,7 @@ static partial class Saves
                 ["files"] = files,
                 ["changed"] = newest == DateTime.MinValue ? null : newest.ToString("yyyy-MM-dd HH:mm"),
                 ["path"] = Live,
+                ["slots"] = SlotsJson(Live),
             },
             ["kept"] = list,
         };

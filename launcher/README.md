@@ -7,11 +7,21 @@ One window to set up and start the game without editing files:
 
 - **Home:** Play, Close the game, Preload shaders, quick settings (console, resolution, DLSS, frame
   generation, FPS limit) and live FPS with a chart.
+  - **What the game is doing now** (starting, translating shaders, building pipelines, warm-up run,
+    loading, in the world); hover it for what that step means and whether it is normal.
+  - **Preload progress:** a bar with how many are done and the time left, from the recent rate (the
+    first pipelines are the slow ones, so not the average since the start).
+  - **Detect best settings:** reads the card, processor and memory and suggests console,
+    resolution, DLSS, frame generation and FPS limit (ray tracing off); you see every change first.
+  - **Recent runs:** the last runs with their length, settings, frame rate in the world and how they
+    ended (closed, warm-up restart, F1 restart, crashed), each with its log.
 - **Settings:** every F1 menu option, each explained. The launcher writes the same
   `%LOCALAPPDATA%\victory\victory-settings.txt` the F1 menu uses, so both always show the same.
 - **Stats:** the last session (median, worst and best FPS, draws, card busy).
-- **Saves:** back up the game's save, switch between kept saves (loading one keeps the save it
-  replaces), rename, export to a zip and import one someone shared (Project Neptune VI's too).
+- **Saves:** the game's save slots (mission, date, autosave), back up the game's save, switch
+  between kept saves (loading one keeps the save it replaces), **restore a single slot** of a kept
+  save (its files copied unchanged; the other slots stay), rename, export to a zip and import one
+  someone shared (Project Neptune VI's too).
 - **Output:** what `victory.exe` writes while it runs.
 
 - **Quick preload / Full preload:** quick builds only the pipelines your earlier runs used while
