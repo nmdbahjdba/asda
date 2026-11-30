@@ -41,10 +41,13 @@ sealed class Runner : IDisposable
         catch { return false; }
     }
 
-    public bool Busy => process is { HasExited: false };
+    /// A Foxhound start (its preparing steps, then the game) is under way.
+    volatile bool chain;
+
+    public bool Busy => chain || process is { HasExited: false };
 
     /// `victory play <exe> [--preload] [--set NAME=VALUE ...]`, from the repository's folder (its
-    /// victory.toml) with NVIDIA's files named.
+    /// victory.toml) with NVIDIA's files named. A Foxhound build starts its own way ([`StartFoxhound`]).
     public string? Start(Prefs prefs, bool preload, IEnumerable<string>? oneOff = null)
     {
         if (Busy || AnyVictory()) return "The game is already running.";
@@ -53,6 +56,7 @@ sealed class Runner : IDisposable
             ? "There is no diagnostics build (target\\diag\\victory.exe). Build it first or switch back to the normal build."
             : "victory.exe not found: put it beside the launcher or beside game_scarlett_master.exe (or build VIctory-NVIDIA).";
         if (!File.Exists(prefs.GameExe)) return "Pick your game_scarlett_master.exe in Settings › Launcher.";
+        if (prefs.Build != "diag" && Foxhound.Picked(prefs)) return StartFoxhound(prefs, victory, preload);
 
         var args = new StringBuilder("play ").Append(Quote(prefs.GameExe));
         if (preload) args.Append(" --preload");
@@ -103,6 +107,98 @@ sealed class Runner : IDisposable
             return "Could not start: " + e.Message;
         }
         return null;
+    }
+
+    /// Foxhound's three steps, as its own launcher takes them: the title's shaders translated (when
+    /// this build and switch set have not done it yet, or for a preload), the pipelines earlier runs
+    /// asked for compiled (`warm`), then `run <exe> --console <c> --execute`. What the game prints goes
+    /// to a log in the logs folder (Recent runs and the stats read it); warnings also to the page.
+    string? StartFoxhound(Prefs prefs, string victory, bool preload)
+    {
+        var setup = Foxhound.Translate(prefs);
+        var toolEnv = Foxhound.ToolEnv(setup);
+        var stamp = Foxhound.Stamp(victory, toolEnv, prefs.GameExe);
+        var gameDir = Path.GetDirectoryName(prefs.GameExe)!;
+        var folder = Path.GetDirectoryName(victory)!;
+        var id = Paths.PickedId(prefs) ?? "foxhound";
+        foreach (var note in setup.Notes) output(note + "\n", "warn");
+        chain = true;
+        Task.Run(() =>
+        {
+            int code = 0;
+            try
+            {
+                var began = DateTime.Now;
+                if (preload || !Foxhound.Prepared(victory, stamp))
+                {
+                    output("Foxhound: translating the title's shaders (once per build and set of switches; a few minutes)…\n", "cmd");
+                    code = Step(victory, $"shaders {Quote(gameDir)}", folder, toolEnv, null, null);
+                    if (code != 0) { output($"Foxhound: the shaders step stopped (code {code}). Is the game folder right?\n", "warn"); return; }
+                    Foxhound.MarkPrepared(victory, stamp);
+                }
+                output("Foxhound: compiling the pipelines earlier runs asked for (seconds; longer after a driver update)…\n", "cmd");
+                code = Step(victory, "warm", folder, toolEnv, null, null);
+                if (code != 0) { output($"Foxhound: the pipelines step stopped (code {code}); the game was not started.\n", "warn"); return; }
+                if (preload) output($"Shaders preloaded in {(DateTime.Now - began).TotalMinutes:0.0} min (Foxhound).\n", null);
+                var header = $"# {id} console={setup.Console} switches: "
+                    + string.Join(" ", setup.Env.Where(p => p.Key != "VICTORY_GAME_DIR").OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + "=" + p.Value))
+                    + (setup.Env.ContainsKey("VICTORY_FRAMEGEN") ? " VICTORY_FRAMEGEN_X=" + (setup.Env.TryGetValue("VICTORY_FRAMEGEN_FRAMES", out var n) ? n : "2") : "");
+                output("Foxhound: starting the game (its window appears in about half a minute).\n", "cmd");
+                code = Step(victory, $"run {Quote(prefs.GameExe)} --console {setup.Console} --execute", folder, setup.Env,
+                    pid => Path.Combine(Paths.Logs, $"victory-foxhound-{DateTime.Now:yyyyMMdd-HHmmss}-{pid}.log"), header);
+            }
+            catch (Exception e) { output("Foxhound: " + e.Message + "\n", "warn"); code = -1; }
+            finally { chain = false; ended(code); }
+        });
+        return null;
+    }
+
+    /// One Foxhound step to its end. With `log`, everything it prints goes to that file and only
+    /// lines that are not INFO to the page; without, all of it to the page.
+    int Step(string victory, string arguments, string folder, Dictionary<string, string> env, Func<int, string>? log, string? header)
+    {
+        var info = new ProcessStartInfo(victory, arguments)
+        {
+            WorkingDirectory = folder,
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+        };
+        foreach (var key in info.Environment.Keys.Where(k => k.StartsWith("VICTORY_") && k is not ("VICTORY_HOME" or "VICTORY_CONFIG")).ToList())
+            info.Environment.Remove(key);
+        foreach (var (k, v) in env) info.Environment[k] = v;
+        output($"> victory {arguments}\n", "cmd");
+        using var p = new Process { StartInfo = info };
+        StreamWriter? file = null;
+        var gate = new object();
+        void Line(string? text, bool err)
+        {
+            if (text == null) return;
+            if (file != null)
+            {
+                lock (gate) { try { file.WriteLine(text); } catch (ObjectDisposedException) { } }
+                if (!text.Contains(" INFO ")) output(text + "\n", err ? "warn" : null);
+            }
+            else output(text + "\n", err ? "warn" : null);
+        }
+        p.OutputDataReceived += (_, e) => Line(e.Data, false);
+        p.ErrorDataReceived += (_, e) => Line(e.Data, true);
+        p.Start();
+        process = p;
+        if (log != null)
+        {
+            Directory.CreateDirectory(Paths.Logs);
+            file = new StreamWriter(log(p.Id), false, new UTF8Encoding(false)) { AutoFlush = true };
+            if (header != null) file.WriteLine(header);
+        }
+        p.StandardInput.Close();
+        p.BeginOutputReadLine();
+        p.BeginErrorReadLine();
+        p.WaitForExit();
+        int code = p.ExitCode;
+        process = null;
+        if (file != null) lock (gate) file.Dispose();
+        return code;
     }
 
     /// Runs another `victory` command (get-dlss, get-fsr) with its output on the page.

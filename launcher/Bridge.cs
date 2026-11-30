@@ -167,6 +167,8 @@ sealed class Bridge : IDisposable
         var o = new JsonObject { ["type"] = "cache", ["state"] = "unknown" };
         try
         {
+            // Foxhound translates its shaders itself before a run when they are not done yet.
+            if (Foxhound.Picked(prefs)) { o["state"] = Foxhound.CacheState(prefs) == "cold" ? "unknown" : "warm"; Post(o); return; }
             var exe = Paths.VictoryExe(prefs.Build);
             var since = exe != null ? File.GetLastWriteTimeUtc(exe) : DateTime.MinValue;
             if (prefs.PreloadedAt > since) since = prefs.PreloadedAt;
@@ -300,8 +302,8 @@ sealed class Bridge : IDisposable
         finally { pickLock.Release(); }
     }
 
-    static string Label(string id) => id.StartsWith(Updater.OfficialPrefix)
-        ? "trustno1 " + id[Updater.OfficialPrefix.Length..] : id.Replace("launcher-v", "launcher ");
+    static string Label(string id) => id.StartsWith(Updater.OfficialPrefix) ? "trustno1 " + id[Updater.OfficialPrefix.Length..]
+        : id.StartsWith(Foxhound.Prefix) ? "Foxhound " + id[Foxhound.Prefix.Length..] : id.Replace("launcher-v", "launcher ");
 
     /// At the start: what this fork's main recommends now, and that build downloaded ahead of Play.
     async Task RefreshRecommended()
@@ -346,7 +348,7 @@ sealed class Bridge : IDisposable
             else
             {
                 var old = prefs.VictoryPick;
-                lock (prefsLock) { prefs.VictoryPick = pick is "" or "newest" || pick.StartsWith("launcher-v") || pick.StartsWith(Updater.OfficialPrefix) ? pick : ""; prefs.Save(); }
+                lock (prefsLock) { prefs.VictoryPick = pick is "" or "newest" || pick.StartsWith("launcher-v") || pick.StartsWith(Updater.OfficialPrefix) || Foxhound.IsId(pick) ? pick : ""; prefs.Save(); }
                 if (!await EnsurePicked(true))
                 {
                     lock (prefsLock) { prefs.VictoryPick = old; prefs.Save(); }

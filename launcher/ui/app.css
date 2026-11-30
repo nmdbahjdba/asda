@@ -87,6 +87,8 @@ h1 span { font-weight: 300; color: var(--dim); }
 .qbox label { display: block; font-size: 10.5px; letter-spacing: 1px; color: var(--faint); text-transform: uppercase; margin-bottom: 3px; }
 .qbox select { width: 100%; background: transparent; border: 0; font-weight: 600; outline: none; }
 .qbox select option { background: var(--panel-solid); }
+.qbox.emu { min-width: 210px; border-color: rgba(118,185,0,.35); }
+.qbox.emu label { color: var(--accent2); }
 .play { display: inline-flex; align-items: center; gap: 10px; border: 0; border-radius: 14px; padding: 14px 34px; font: 700 17px var(--display); letter-spacing: .4px;
   color: #0B1200; background: linear-gradient(180deg, var(--accent2), var(--accent)); box-shadow: 0 10px 30px rgba(118,185,0,.28), inset 0 1px 0 rgba(255,255,255,.35); transition: transform .12s, filter .12s; }
 .play svg { width: 18px; height: 18px; fill: currentColor; }

@@ -60,12 +60,60 @@ const QUICK = [
   ["VICTORY_MENU_FRAMEGEN", "Frame generation"],
   ["VICTORY_MENU_FPS", "FPS limit"],
 ];
+// Which emulator a pick plays with: trustno1's builds ("official"), Foxhound, this launcher's own
+// builds ("launcher"), or the player's own victory.exe ("custom"). "" picks the recommended one.
+const sourceOf = (pick, rec) => {
+  const id = pick || rec || "";
+  return pick === "custom" ? "custom" : pick === "newest" || id.startsWith("launcher-") ? "launcher"
+    : id.startsWith("foxhound-") ? "foxhound" : "official";
+};
+const SOURCES = [
+  ["official", "VIctory-NVIDIA (trustno1)"],
+  ["foxhound", "Foxhound"],
+  ["launcher", "This launcher's builds"],
+];
+// The version a newly chosen emulator starts with: trustno1 → the recommended build (or its newest),
+// Foxhound → its newest release, this launcher → its newest build (updates itself).
+function pickForSource(src) {
+  const rec = state.build.recommended || "", list = (state.versions && state.versions.list) || [];
+  if (src === "launcher") return "newest";
+  if (src === "official" && rec.startsWith("trustno1-")) return "";
+  const first = list.find(v => v.source === src);
+  return first ? first.tag : null;
+}
+function emulatorBox() {
+  if (!state.versions && !state.versionsAsked) { state.versionsAsked = true; send("versions"); }
+  const src = sourceOf(state.build.pick || "", state.build.recommended || "");
+  const q = document.createElement("div");
+  q.className = "qbox emu";
+  const sel = document.createElement("select");
+  sel.id = "q-emulator";
+  for (const [v, t] of SOURCES) sel.add(new Option(t, v, false, v === src));
+  if (src === "custom") sel.add(new Option("Your own victory.exe", "custom", false, true));
+  sel.disabled = state.busy;
+  sel.title = "The emulator the game starts with. Settings › Launcher › victory.exe version picks which of its versions.";
+  sel.onchange = () => {
+    const pick = pickForSource(sel.value);
+    if (pick === null) { toast("The list of versions is not here yet (offline?). Try again in a moment.", "bad"); sel.value = src; return; }
+    sel.disabled = true;
+    send("pickVersion", { pick });
+  };
+  const lab = document.createElement("label");
+  lab.htmlFor = sel.id; lab.textContent = "Emulator";
+  q.append(lab, sel);
+  return q;
+}
+
 function renderQuick() {
   const box = $("#quick");
   box.innerHTML = "";
+  box.append(emulatorBox());
+  const foxhound = sourceOf(state.build.pick || "", state.build.recommended || "") === "foxhound";
   for (const [key, label] of QUICK) {
     const it = item(key);
     if (!it || !visible(it)) continue;
+    // Foxhound has no FPS limit and no Series S size of its own (its Series S is the 1080p class).
+    if (foxhound && (key === "VICTORY_MENU_FPS" || key === "VICTORY_MENU_S_RES")) continue;
     const q = document.createElement("div");
     q.className = "qbox";
     const sel = document.createElement("select");
@@ -85,8 +133,9 @@ function renderQuick() {
   box.append(d);
 }
 
-// A victory.exe version id as people read it: "trustno1 v2026.11.28.03", "launcher 1.2.4".
-const versionName = id => !id ? "" : id.startsWith("trustno1-") ? "trustno1 " + id.slice(9) : id.startsWith("launcher-v") ? "launcher " + id.slice(10) : id;
+// A victory.exe version id as people read it: "trustno1 v2026.11.28.03", "launcher 1.2.4", "Foxhound v0.8.2".
+const versionName = id => !id ? "" : id.startsWith("trustno1-") ? "trustno1 " + id.slice(9) : id.startsWith("launcher-v") ? "launcher " + id.slice(10)
+  : id.startsWith("foxhound-") ? "Foxhound " + id.slice(9) : id;
 function fmt(n, d = 0) { return n == null || isNaN(n) ? "–" : Number(n).toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d }); }
 const consoleName = c => c === "series-s" ? "Series S" : "Series X";
 const dlssName = d => ({ quality: "DLSS Quality", balanced: "DLSS Balanced", performance: "DLSS Performance", dlaa: "DLAA", off: "no DLSS" }[d] || (d ? "DLSS " + d : "no DLSS"));
@@ -578,33 +627,38 @@ function launcherRows() {
   }
   row("Build", `Normal: victory.exe (${state.build.release || "not found"}). Diagnostics: slower, but the log says why each draw went missing; it needs the source (${state.build.diag || "not built"}).`, seg);
 
-  // Which victory.exe: the recommended build, this launcher's newest, an official trustno1 build,
-  // one of this launcher's older ones, or the player's own.
+  // Which version of the emulator picked on Home: trustno1's builds (the recommended one first),
+  // Foxhound's releases, or this launcher's builds (its newest first); the player's own always.
   if (!state.versions && !state.versionsAsked) { state.versionsAsked = true; send("versions"); }
   const vsel = document.createElement("select"); vsel.className = "pick";
   const pick = state.build.pick || "", rec = state.build.recommended || "";
   const list = (state.versions && state.versions.list) || [];
+  const src = sourceOf(pick, rec);
+  const shows = s => src === "custom" || src === s;
   const recV = list.find(v => v.tag === rec);
-  vsel.add(new Option(`Recommended · ${versionName(rec)}${recV && !recV.kept ? ` · download ${recV.mb} MB` : ""}`, "", false, pick === ""));
-  vsel.add(new Option("This launcher's newest (updates itself)", "newest", false, pick === "newest"));
+  if (shows(sourceOf("", rec)))
+    vsel.add(new Option(`Recommended · ${versionName(rec)}${recV && !recV.kept ? ` · download ${recV.mb} MB` : ""}`, "", false, pick === ""));
+  if (shows("launcher")) vsel.add(new Option("This launcher's newest (updates itself)", "newest", false, pick === "newest"));
   const group = (label, items) => {
     if (!items.length) return;
     const g = document.createElement("optgroup"); g.label = label;
     for (const v of items)
-      g.append(new Option(`${versionName(v.tag)} · ${v.date}${v.source === "official" ? ` · ${fmt(v.downloads)} downloads` : ""}${v.kept ? "" : ` · download ${v.mb} MB`}`, v.tag, false, pick === v.tag));
+      g.append(new Option(`${versionName(v.tag)} · ${v.date}${v.source !== "launcher" ? ` · ${fmt(v.downloads)} downloads` : ""}${v.kept ? "" : ` · download ${v.mb} MB`}`, v.tag, false, pick === v.tag));
     vsel.append(g);
   };
-  group("trustno1's official builds", list.filter(v => v.source === "official"));
-  group("This launcher's builds", list.filter(v => v.source === "launcher"));
+  if (shows("official")) group("trustno1's official builds", list.filter(v => v.source === "official"));
+  if (shows("foxhound")) group("Foxhound releases", list.filter(v => v.source === "foxhound"));
+  if (shows("launcher")) group("This launcher's builds", list.filter(v => v.source === "launcher"));
   if (pick && !["newest", "custom"].includes(pick) && ![...vsel.options].some(o => o.value === pick)) vsel.add(new Option(versionName(pick), pick, false, true));
   vsel.add(new Option(pick === "custom" ? "My own victory.exe (picked)" : "My own victory.exe…", "custom", false, pick === "custom"));
   vsel.onchange = () => { vsel.disabled = true; send("pickVersion", { pick: vsel.value }); };
   vsel.disabled = state.busy;
   const vdesc = (pick === "custom" ? `Your own: <span class="path">${(state.prefs.victoryCustom || "").replace(/&/g, "&amp;").replace(/</g, "&lt;")}</span>. `
       : pick === "newest" ? "This launcher's newest victory.exe, which updates itself. "
+      : pick && pick.startsWith("foxhound-") ? `${versionName(pick)}: readmet3xt-lab's fork, started the way its own launcher does (shaders, pipelines, then the game). Console, size, DLSS, frame generation, full screen and dark areas come from these settings; F1 and the stats panel are not in it, so change settings here between runs. Its frame generation shows in full screen only. `
       : pick ? `${versionName(pick)}, kept in your data folder (updates do not touch it). `
       : `The recommended build: ${versionName(rec)}, the most played and the last before the changes players found worse (VRAM and RAM filling up, green and purple pictures). `)
-    + "Pick another if one plays worse on your PC, or a victory.exe you built. Another version has its own shader cache: Home says when a preload is needed."
+    + "The emulator (trustno1, Foxhound or this launcher's) is picked on Home; here, which of its versions. Pick another if one plays worse on your PC, or a victory.exe you built. Another version has its own shader cache: Home says when a preload is needed."
     + (state.versions && state.versions.error ? ` <span class="warn">Could not list the releases: ${state.versions.error}</span>` : "");
   row("victory.exe version", vdesc, vsel);
 
@@ -823,7 +877,7 @@ function onMessage(m) {
     case "toast": toast(m.text, m.kind); break;
     case "saves": state.saves = m; renderSaves(); break;
     case "cache": state.cache = m; renderHome(); break;
-    case "versions": state.versions = m; if ($("#v-settings").classList.contains("on") && state.section === "launcher" && !state.query) renderSettings(); break;
+    case "versions": state.versions = m; if ($("#v-settings").classList.contains("on") && state.section === "launcher" && !state.query) renderSettings(); if ($("#v-home").classList.contains("on")) renderQuick(); break;
   }
 }
 

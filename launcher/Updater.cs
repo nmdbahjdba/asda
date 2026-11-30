@@ -94,7 +94,7 @@ static partial class Updater
     {
         var text = await Http.GetStringAsync($"https://raw.githubusercontent.com/{LauncherRepo}/main/launcher/recommended.txt");
         var id = text.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.StartsWith('#'));
-        return id is not null && (id.StartsWith("launcher-v") || id.StartsWith(OfficialPrefix + "v")) ? id : null;
+        return id is not null && (id.StartsWith("launcher-v") || id.StartsWith(OfficialPrefix + "v") || Foxhound.IsId(id)) ? id : null;
     }
 
     public sealed record Version_(Release Release, string Date, long Downloads, string Source);
@@ -127,16 +127,58 @@ static partial class Updater
         }
         await From(OfficialRepo, OfficialPrefix, t => t.StartsWith("v20"), "official");
         await From(VictoryRepo, "", t => t.StartsWith("launcher-v"), "launcher");
+        try { await FoxhoundVersions(list); } catch { }
         return list;
     }
 
+    /// Foxhound's releases (readmet3xt-lab/foxhound): a zip with its victory.exe, checked by the
+    /// SHA-256 GitHub gives for it. Pre-releases are left out.
+    static async Task FoxhoundVersions(List<Version_> list)
+    {
+        var json = await Http.GetStringAsync($"https://api.github.com/repos/{Foxhound.Repo}/releases?per_page=10");
+        foreach (var r in JsonNode.Parse(json)!.AsArray())
+        {
+            if (r is null || (bool?)r["draft"] == true || (bool?)r["prerelease"] == true) continue;
+            var name = (string?)r["tag_name"] ?? "";
+            if (!name.StartsWith("v")) continue;
+            foreach (var a in r["assets"]?.AsArray() ?? [])
+            {
+                if (!string.Equals((string?)a?["name"], Foxhound.Zip, StringComparison.OrdinalIgnoreCase)) continue;
+                var sha = ((string?)a!["digest"])?.Replace("sha256:", "");
+                if (sha is null) break;
+                var asset = new Asset(Foxhound.Zip, (string?)a["browser_download_url"] ?? "", (long?)a["size"] ?? 0, sha.ToLowerInvariant());
+                var date = DateTime.TryParse((string?)r["published_at"], out var d) ? d.ToLocalTime().ToString("yyyy-MM-dd") : "";
+                list.Add(new Version_(new Release(Foxhound.Prefix + name, (string?)r["html_url"] ?? "", asset), date, (long?)a["download_count"] ?? 0, "foxhound"));
+                break;
+            }
+        }
+    }
+
     /// Downloads (once) the victory.exe of an older release into versions\<tag>, checked by its SHA-256.
+    /// A Foxhound release is a zip: what it holds is unpacked there (victory.exe and its D3D12 folder).
     public static async Task<string> InstallVersion(Release release, Action<string> say)
     {
         var target = Paths.VersionExe(release.Tag);
-        if (File.Exists(target) && Sha256Of(target) == release.Asset!.Sha256) return target;
-        var file = await Download(release.Asset!, say);
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        var dir = Path.GetDirectoryName(target)!;
+        if (release.Asset!.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            if (File.Exists(target)) return target;
+            var zip = await Download(release.Asset, say);
+            var unpacked = dir + ".part";
+            if (Directory.Exists(unpacked)) Directory.Delete(unpacked, true);
+            ZipFile.ExtractToDirectory(zip, unpacked);
+            File.Delete(zip);
+            var root = File.Exists(Path.Combine(unpacked, "victory.exe")) ? unpacked
+                : Directory.GetDirectories(unpacked).FirstOrDefault(d => File.Exists(Path.Combine(d, "victory.exe")))
+                  ?? throw new InvalidOperationException($"{release.Asset.Name} has no victory.exe.");
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            Directory.Move(root, dir);
+            if (Directory.Exists(unpacked)) Directory.Delete(unpacked, true);
+            return target;
+        }
+        if (File.Exists(target) && Sha256Of(target) == release.Asset.Sha256) return target;
+        var file = await Download(release.Asset, say);
+        Directory.CreateDirectory(dir);
         File.Move(file, target, true);
         return target;
     }

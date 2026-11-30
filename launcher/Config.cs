@@ -59,7 +59,7 @@ static class Paths
     public static string? PickedId(VictoryLauncher.Prefs prefs)
     {
         var id = prefs.VictoryPick == "" ? prefs.Recommended : prefs.VictoryPick;
-        return id.StartsWith("launcher-v") || id.StartsWith(Updater.OfficialPrefix + "v") ? id : null;
+        return id.StartsWith("launcher-v") || id.StartsWith(Updater.OfficialPrefix + "v") || Foxhound.IsId(id) ? id : null;
     }
 
     /// The victory.exe the picked version names, if it is there: null for the newest of this
