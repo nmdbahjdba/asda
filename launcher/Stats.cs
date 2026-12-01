@@ -20,6 +20,22 @@ static partial class Stats
     private static partial Regex CardLine();
     [GeneratedRegex(@"\x1B\[[0-9;?]*[A-Za-z]")]
     private static partial Regex Ansi();
+    // The card's memory in use: "the card's own: budget 10643 MB, in use 10144 MB" (every build) and
+    // "memory now: committed 29175 MB, the card's own 9583 MB in use" (trustno1's from 11.29).
+    [GeneratedRegex(@"the card's own(?:: budget \d+ MB, in use (\d+) MB| (\d+) MB in use)")]
+    private static partial Regex VramLine();
+    [GeneratedRegex(@"memory now: committed (\d+) MB")]
+    private static partial Regex CommitLine();
+
+    /// The victory.exe a run played with, from its log's first line: a version the launcher keeps
+    /// (versions\<id>\victory.exe, as F1 names it), a Foxhound run (its line starts with the id), or
+    /// "other" (this launcher's own build or the player's).
+    static string BuildOf(string head)
+    {
+        if (Regex.Match(head, @"^# (foxhound-v\S+)") is { Success: true } fox) return fox.Groups[1].Value;
+        if (Regex.Match(head, @"VICTORY_MENU_PLAY=\S*?versions[\\/]([^\\/\s]+)[\\/]victory\.exe", RegexOptions.IgnoreCase) is { Success: true } v) return v.Groups[1].Value;
+        return "other";
+    }
 
     public static string? NewestLog()
     {
@@ -53,7 +69,7 @@ static partial class Stats
 
     /// The run in `path`: its settings line, its frame lines (fps over time) and a summary of the
     /// frames of the world (3,000 draws or more: not the title screen or a loading screen).
-    public static JsonObject Session(string path, long tailBytes)
+    public static JsonObject Session(string path, long tailBytes, bool whole = false)
     {
         var o = new JsonObject { ["file"] = Path.GetFileName(path) };
         try
@@ -64,6 +80,9 @@ static partial class Stats
             var fg = Regex.Match(head, @"VICTORY_FRAMEGEN_X=(\d+)").Groups[1].Value;
             o["framegen"] = Regex.IsMatch(head, @"VICTORY_FRAMEGEN=1") ? fg : "0";
             o["res"] = head.Contains("VICTORY_NATIVE_1440P=1") ? "1440" : head.Contains("VICTORY_RENDER_1080P=1") ? "1080to1440" : "";
+            o["build"] = BuildOf(head);
+            if (Regex.Match(head, @"VICTORY_NATIVE_SIZE=(\d+x\d+)") is { Success: true } size) o["size"] = size.Groups[1].Value;
+            if (Regex.Match(head, @"VICTORY_MENU_FPS=(\d+)") is { Success: true } cap) o["fpsCap"] = cap.Groups[1].Value;
 
             var text = Tail(path, tailBytes);
             var points = new JsonArray();
@@ -81,8 +100,15 @@ static partial class Stats
                 if (draws >= 3000) { world.Add(fps); worldDraws.Add(draws); }
                 lastFrame = m;
             }
-            // Keep the chart readable: the last 240 points (about 20 minutes).
-            while (points.Count > 240) points.RemoveAt(0);
+            // Keep the chart readable: the last 240 points (about 20 minutes), or for a comparison the
+            // whole run in 300 evenly spaced points.
+            if (whole && points.Count > 300)
+            {
+                var all = points.ToList();
+                points = new JsonArray();
+                for (var k = 0; k < 300; k++) points.Add(all[(int)((long)k * (all.Count - 1) / 299)]!.DeepClone());
+            }
+            while (points.Count > 240 && !whole) points.RemoveAt(0);
             o["points"] = points;
             if (lastFrame != null)
             {
@@ -110,6 +136,13 @@ static partial class Stats
                 o["fgRatio"] = Math.Round(D(gen.Groups[3].Value) / D(gen.Groups[1].Value), 1);
             var card = CardLine().Matches(text).LastOrDefault();
             if (card != null) o["card"] = D(card.Groups[1].Value);
+            // The most of the card's memory and of committed memory the run used (within what was read).
+            long vram = 0, commit = 0;
+            foreach (Match m in VramLine().Matches(text))
+                vram = Math.Max(vram, long.Parse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value));
+            foreach (Match m in CommitLine().Matches(text)) commit = Math.Max(commit, long.Parse(m.Groups[1].Value));
+            if (vram > 0) o["vramMb"] = vram;
+            if (commit > 0) o["commitMb"] = commit;
             o["from"] = first; o["to"] = last;
             o["when"] = File.GetLastWriteTime(path).ToString("MMM d, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
         }
@@ -160,8 +193,9 @@ static partial class Stats
         return (verdict, hits, misses, world, world > 0 ? (double)making / world : 0);
     }
 
-    // victory-nvidia-play-20261129-020514-30076.log: the start's local time and the process id.
-    [GeneratedRegex(@"-(\d{8}-\d{6})-(\d+)\.log$")]
+    // victory-nvidia-play-20261129-020514-30076.log: the start's time (UTC) and the process id (older
+    // builds' names have no process id: victory-nvidia-20261128-130611.log).
+    [GeneratedRegex(@"-(\d{8}-\d{6})(?:-(\d+))?\.log$")]
     private static partial Regex LogName();
     [GeneratedRegex(@"^[\w.-]+\.log$")]
     private static partial Regex SafeLogName();
@@ -185,13 +219,18 @@ static partial class Stats
         for (var i = 0; i < files.Length; i++)
         {
             var f = files[i];
-            var run = Session(f.FullName, 6L << 20);
+            var live = i == 0 && running;
+            // A finished run's log does not change: what was read of it is kept (by size and time).
+            lock (Read_)
+                if (!live && Read_.TryGetValue(f.Name, out var kept) && kept.Length == f.Length && kept.Time == f.LastWriteTimeUtc)
+                {
+                    list.Add(kept.Run.DeepClone());
+                    continue;
+                }
+            // As much of the log as a comparison reads, so the table and a comparison give the same numbers.
+            var run = Session(f.FullName, live ? 6L << 20 : 48L << 20);
             run.Remove("points");
-            // The name's time is UTC, as the log's own lines are.
-            var started = LogName().Match(f.Name) is { Success: true } n
-                && DateTime.TryParseExact(n.Groups[1].Value, "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var s)
-                ? s : f.CreationTimeUtc;
+            var started = StartedUtc(f.Name) ?? f.CreationTimeUtc;
             run["started"] = started.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
             run["minutes"] = Math.Max(0, Math.Round((f.LastWriteTimeUtc - started).TotalMinutes, 1));
             run["bytes"] = f.Length;
@@ -205,12 +244,47 @@ static partial class Stats
                     : tail.Contains("settings menu: restarting") ? "restarted"
                     : tail.Contains("ending the title") ? "closed"
                     : "stopped";
+                // Why a run stopped, when its last lines say: the card was lost (Windows reset the
+                // graphics card: out of video memory or a command it refused), or the game's own crash report.
+                if (end != "closed" && end != "running")
+                {
+                    if (tail.Contains("device was lost") || tail.Contains("0x887A0005") || tail.Contains("device removed")) run["why"] = "gpu";
+                    else if (tail.Contains("BacktraceBreakpad") && tail.Contains("minidump")) run["why"] = "game";
+                }
             }
             catch { end = "stopped"; }
             run["end"] = end;
+            if (!live) lock (Read_) Read_[f.Name] = (f.Length, f.LastWriteTimeUtc, (JsonObject)run.DeepClone());
             list.Add(run);
         }
         return list;
+    }
+
+    static readonly Dictionary<string, (long Length, DateTime Time, JsonObject Run)> Read_ = new();
+
+    /// Runs to set side by side: each one's summary and its frame rate over time (up to 48 MB of log).
+    public static JsonArray Compare(IEnumerable<string> names)
+    {
+        var list = new JsonArray();
+        foreach (var name in names.Take(4))
+        {
+            if (LogPath(name) is not { } path) continue;
+            var run = Session(path, 48L << 20, whole: true);
+            var started = StartedUtc(name) ?? File.GetCreationTimeUtc(path);
+            run["started"] = started.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+            list.Add(run);
+        }
+        return list;
+    }
+
+    /// When a run started, from its log's name: UTC when the name has the process id (as the log's own
+    /// lines), the PC's local time in older builds' names without it.
+    static DateTime? StartedUtc(string name)
+    {
+        if (LogName().Match(name) is not { Success: true } n) return null;
+        var style = n.Groups[2].Success ? DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal
+            : DateTimeStyles.AssumeLocal | DateTimeStyles.AdjustToUniversal;
+        return DateTime.TryParseExact(n.Groups[1].Value, "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture, style, out var s) ? s : null;
     }
 }
 

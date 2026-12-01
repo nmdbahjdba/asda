@@ -32,6 +32,7 @@
     <button class="nav" data-view="sessions" title="Performance"><svg viewBox="0 0 24 24"><path d="M3 20h18M6 16l4-5 4 3 5-7"/></svg><span>Stats</span></button>
     <button class="nav" data-view="console" title="Output"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg><span>Output</span><i class="dot" id="outDot" hidden></i></button>
     <div class="grow"></div>
+    <button class="nav" data-view="report" title="Report a bug: description, screenshots, videos and the run's log in one .zip"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 11v6M9 7.5 7 5M15 7.5 17 5M7 12H3M21 12h-4M7 17l-3 2M17 17l3 2"/></svg><span>Report</span></button>
     <button class="nav" data-view="help" title="Help: keys in the game, preload, common problems"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17v.5"/></svg><span>Help</span></button>
     <button class="nav" data-view="about" title="About"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>About</span></button>
   </nav>
@@ -54,6 +55,7 @@
           <div class="acts">
             <button class="play" id="playBtn"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg><span>Play</span></button>
             <button class="ghost" id="stopBtn" hidden>Close the game</button>
+            <button class="ghost" id="skipBtn" hidden title="Starts the game now; the pipelines not made yet are compiled as scenes need them (stutters and objects missing for a moment the first time)">Skip pipelines</button>
             <button class="ghost" id="quickBtn" title="Translates the shaders and builds only the pipelines your earlier runs used while loading (a few minutes), then starts the game. The rest are built as the game needs them.">Quick preload</button>
             <button class="ghost" id="preloadBtn" title="Builds every pipeline the game ever made: no hitches later, but it can take an hour on a new build. Stopped, it goes on from there next time.">Full preload</button>
           </div>
@@ -89,7 +91,7 @@
 
       <div class="savebar">
         <div class="savebar-t">Recent runs <span class="count" id="recentCount"></span></div>
-        <button class="ghost sm" data-open="logs">Logs folder</button>
+        <div class="acts sm"><button class="ghost sm" id="toRuns" title="Every run in a table: sort by FPS, filter by build and settings, compare runs side by side">Compare runs</button><button class="ghost sm" data-open="logs">Logs folder</button></div>
       </div>
       <div class="runlist" id="runList"><div class="saveempty">Your runs show up here after you play.</div></div>
     </section>
@@ -132,11 +134,24 @@
     <section class="view" id="v-sessions">
       <div class="pad">
         <h2>Performance</h2>
-        <div class="sub">Real FPS (generated frames not counted) of the last session, read from the log in %LOCALAPPDATA%\victory\logs.</div>
+        <div class="sub">Real FPS (generated frames not counted), read from the logs in %LOCALAPPDATA%\victory\logs: the last session, then every run the folder keeps, to sort, filter and compare.</div>
         <div class="card wide">
           <div class="rowhead"><b id="sTitle">Last session</b><div class="acts sm"><button class="ghost sm" data-open="log">Open the log</button><button class="ghost sm" data-open="logs">Logs folder</button></div></div>
           <canvas id="lastChart" height="220"></canvas>
           <div class="statsrow" id="sStats"></div>
+        </div>
+        <div class="card wide" id="runsCard">
+          <div class="rowhead"><b>All runs <span class="count" id="runsCount"></span></b>
+            <div class="acts sm"><button class="ghost sm" id="cmpBtn" disabled title="Tick 2 to 4 runs in the table">Compare</button><button class="ghost sm" id="runsReload" title="Read the logs folder again">Refresh</button></div></div>
+          <div class="runfilters" id="runFilters"></div>
+          <div class="runtable"><table id="runTable"><thead></thead><tbody></tbody></table></div>
+          <div class="runsnote" id="runsNote"></div>
+        </div>
+        <div class="card wide" id="cmpCard" hidden>
+          <div class="rowhead"><b>Comparison</b><div class="acts sm"><button class="ghost sm" id="cmpClose">Close</button></div></div>
+          <canvas id="cmpChart" height="240"></canvas>
+          <div class="cmplegend" id="cmpLegend"></div>
+          <div class="runtable"><table id="cmpTable"></table></div>
         </div>
         <div class="card wide tips">
           <b>Why do some draws go missing?</b>
@@ -156,6 +171,42 @@
     </section>
 
     <!-- ============ HELP ============ -->
+    <!-- ============ BUG REPORT ============ -->
+    <section class="view" id="v-report">
+      <div class="pad">
+        <h2>Report a bug</h2>
+        <div class="sub">Say what went wrong and add screenshots or videos. Send report delivers it straight to the launcher's author (klklk) with the run's log, your settings and your PC's specs: nothing else to post anywhere. Your Windows user name is taken out of every path, and nothing is sent before you press Send.</div>
+        <div class="card wide rep">
+          <div class="fl">What kind of problem</div>
+          <div class="seg" id="repKind"></div>
+          <label class="fl" for="repTitle">Short title</label>
+          <input class="rin" id="repTitle" maxlength="120" placeholder="e.g. Green cars after the first cutscene">
+          <label class="fl" for="repText">What happened</label>
+          <textarea class="rin" id="repText" rows="6" placeholder="What you saw, where in the game, and what you expected instead."></textarea>
+          <label class="fl" for="repSteps">How to make it happen again <span class="dim">(optional)</span></label>
+          <textarea class="rin" id="repSteps" rows="3" placeholder="1. Load the save at ...  2. Drive to ...  3. ..."></textarea>
+          <label class="fl" for="repContact">Your name on Fluxer or Discord <span class="dim">(optional, to get an answer)</span></label>
+          <input class="rin" id="repContact" maxlength="60" placeholder="e.g. player#1234">
+        </div>
+        <div class="card wide rep">
+          <div class="rowhead"><b>Screenshots and videos <span class="count" id="repCount"></span></b>
+            <div class="acts sm"><button class="ghost sm" id="repCapture" title="A picture of the game window as it is now (the game must be open)">Capture the game window</button><button class="ghost sm" id="repAdd">Add files…</button></div></div>
+          <div class="repfiles" id="repFiles"></div>
+        </div>
+        <div class="card wide rep">
+          <b>Also put in the report</b>
+          <label class="chk"><input type="checkbox" id="repLog" checked> The log of the run it happened in: <select id="repRun"></select></label>
+          <label class="chk"><input type="checkbox" id="repSettings" checked> Your settings (launcher and F1) and the victory.exe you play with</label>
+          <label class="chk"><input type="checkbox" id="repPc" checked> Your PC: card, driver, processor, RAM, Windows</label>
+        </div>
+        <div class="acts rep-acts">
+          <button class="play" id="repSend"><span>Send report</span></button>
+          <button class="ghost" id="repSave" title="Everything in one .zip on your desktop, to keep or post yourself">Save as .zip instead</button>
+        </div>
+        <div class="runsnote" id="repNote"></div>
+      </div>
+    </section>
+
     <section class="view" id="v-help">
       <div class="pad">
         <h2>Help</h2>

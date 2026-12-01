@@ -13,6 +13,15 @@ static class Program
         {
             try { using var old = Process.GetProcessById(pid); old.WaitForExit(30_000); } catch { }
         }
+        // The stats panel alone, without the launcher (for a game started some other way):
+        // VIctoryLauncher.exe --overlay
+        if (args.Contains("--overlay"))
+        {
+            ApplicationConfiguration.Initialize();
+            using var overlay = new StatsOverlay(() => true);
+            Application.Run();
+            return;
+        }
         using var single = new Mutex(true, @"Local\VIctoryNvidiaLauncher", out bool first);
         if (!first)
         {

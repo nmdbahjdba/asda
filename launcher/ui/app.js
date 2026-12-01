@@ -104,6 +104,7 @@ function emulatorBox() {
   return q;
 }
 
+// The quick settings on Home, with the emulator and "Detect best settings".
 function renderQuick() {
   const box = $("#quick");
   box.innerHTML = "";
@@ -514,6 +515,219 @@ function renderSessions() {
     : stat("Open world", "not reached");
 }
 
+// ---------- all runs: table, filters, comparison ----------
+// Every run the logs folder keeps, one row each: which build and settings it played with and the
+// frame rate it had in the world. Headers sort, the selects filter, 2 to 4 ticked runs compare.
+const RUN_COLS = [
+  ["pick", ""], ["started", "Started"], ["build", "Build"], ["setup", "Console · size"], ["dlss", "DLSS"], ["framegen", "Frame gen"],
+  ["minutes", "Length"], ["median", "Median FPS"], ["low", "Worst 10%"], ["high", "Best 10%"], ["draws", "Draws"], ["vramMb", "VRAM peak"], ["end", "Ended"],
+];
+const buildName = b => !b || b === "other" ? "this launcher's / own" : versionName(b);
+const resName = r => r.size ? r.size.replace("x", "×") : r.res === "1440" ? "1440p" : r.res === "1080to1440" ? "1080p → 1440p" : r.console === "series-s" ? "Series S size" : "";
+const fgName = f => !f || f === "0" ? "off" : `${f}×`;
+const WHY = { gpu: "GPU stopped (device removed: often video memory full)", game: "the game's own crash report" };
+const runFilter = { build: "", console: "", dlss: "", framegen: "", world: false };
+let runSort = { key: "started", dir: -1 };
+const picked = new Set();
+
+function runValue(r, key) {
+  switch (key) {
+    case "setup": return `${consoleName(r.console)} ${resName(r)}`;
+    case "build": return buildName(r.build);
+    case "end": return r.end || "";
+    default: return r[key];
+  }
+}
+function renderRuns() {
+  const runs = state.runs;
+  if (!runs) return;
+  // Filters: the values the runs have.
+  const box = $("#runFilters");
+  box.innerHTML = "";
+  const filt = (key, label, name) => {
+    const vals = [...new Set(runs.map(r => r[key] || ""))].sort();
+    const sel = document.createElement("select");
+    sel.add(new Option(`${label}: all`, ""));
+    for (const v of vals) sel.add(new Option(`${label}: ${name(v)}`, v, false, runFilter[key] === v));
+    sel.value = runFilter[key];
+    sel.onchange = () => { runFilter[key] = sel.value; renderRuns(); };
+    box.append(sel);
+  };
+  filt("build", "Build", buildName);
+  filt("console", "Console", v => consoleName(v) || "?");
+  filt("dlss", "DLSS", v => dlssName(v) || "off");
+  filt("framegen", "Frame gen", fgName);
+  const lab = document.createElement("label"); lab.className = "chk";
+  lab.innerHTML = `<input type="checkbox"> Reached the world only`;
+  $("input", lab).checked = runFilter.world;
+  $("input", lab).onchange = e => { runFilter.world = e.target.checked; renderRuns(); };
+  box.append(lab);
+
+  let rows = runs.filter(r => (!runFilter.build || (r.build || "") === runFilter.build) && (!runFilter.console || (r.console || "") === runFilter.console)
+    && (!runFilter.dlss || (r.dlss || "") === runFilter.dlss) && (!runFilter.framegen || (r.framegen || "") === runFilter.framegen)
+    && (!runFilter.world || r.median != null));
+  const { key, dir } = runSort;
+  rows = rows.slice().sort((a, b) => {
+    const x = runValue(a, key), y = runValue(b, key);
+    if (x == null || x === "") return 1;
+    if (y == null || y === "") return -1;
+    return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * dir;
+  });
+  const best = Math.max(...rows.filter(r => r.median != null).map(r => r.median));
+  $("#runsCount").textContent = rows.length === runs.length ? runs.length : `${rows.length} of ${runs.length}`;
+
+  const head = $("#runTable thead");
+  head.innerHTML = "";
+  const tr = document.createElement("tr");
+  for (const [k, label] of RUN_COLS) {
+    const th = document.createElement("th");
+    th.textContent = label + (k === key ? (dir < 0 ? " ▾" : " ▴") : "");
+    if (k !== "pick") {
+      th.className = "sort" + (k === key ? " on" : "");
+      th.title = "Sort by " + label.toLowerCase();
+      th.onclick = () => { runSort = { key: k, dir: runSort.key === k ? -runSort.dir : (["started", "median", "low", "high", "draws", "minutes"].includes(k) ? -1 : 1) }; renderRuns(); };
+    }
+    tr.append(th);
+  }
+  head.append(tr);
+
+  const body = $("#runTable tbody");
+  body.innerHTML = "";
+  for (const r of rows) {
+    const row = document.createElement("tr");
+    if (r.median != null && r.median === best && rows.length > 1) row.className = "best";
+    const [tag, tip] = END[r.end] || END.stopped;
+    const cells = {
+      pick: `<input type="checkbox" ${picked.has(r.file) ? "checked" : ""}>`,
+      started: r.started || r.file,
+      build: buildName(r.build),
+      setup: `${consoleName(r.console) || "?"} · ${resName(r) || "–"}`,
+      dlss: dlssName(r.dlss) || "off",
+      framegen: fgName(r.framegen),
+      minutes: r.minutes != null ? (r.minutes < 1 ? "< 1 min" : minutesText(r.minutes * 60)) : "–",
+      median: r.median != null ? `<b>${fmt(r.median, 1)}</b>${r.median === best && rows.length > 1 ? ' <span class="tag live">BEST</span>' : ""}` : '<span class="dim">no world</span>',
+      low: r.low != null ? fmt(r.low, 1) : "–",
+      high: r.high != null ? fmt(r.high, 1) : "–",
+      draws: r.draws != null ? fmt(r.draws) : "–",
+      vramMb: r.vramMb ? fmt(r.vramMb / 1024, 1) + " GB" : "–",
+      end: `<span class="tag end-${r.end || "stopped"}"></span>${r.why ? ` <span class="why">${r.why === "gpu" ? "GPU lost" : "game crash"}</span>` : ""}`,
+    };
+    for (const [k] of RUN_COLS) {
+      const td = document.createElement("td");
+      td.innerHTML = cells[k];
+      if (k === "end") { $(".tag", td).textContent = tag; td.title = r.why ? `${tip} Why: ${WHY[r.why]}.` : tip; }
+      if (k === "build") td.title = r.build || "";
+      row.append(td);
+    }
+    const box_ = $("input", row);
+    box_.onclick = e => e.stopPropagation();
+    box_.onchange = () => { box_.checked ? picked.add(r.file) : picked.delete(r.file); updCompareBtn(); };
+    row.onclick = () => { box_.checked = !box_.checked; box_.onchange(); };
+    row.ondblclick = () => send("openLog", { name: r.file, how: "open" });
+    row.title = "Click to tick for a comparison · double-click opens the log";
+    body.append(row);
+  }
+  $("#runsNote").textContent = rows.length ? "FPS in the world only (title and loading screens left out). The logs folder keeps the last runs; older ones are gone." : "No run matches these filters.";
+  updCompareBtn();
+}
+function updCompareBtn() {
+  const n = [...picked].filter(f => (state.runs || []).some(r => r.file === f)).length;
+  const b = $("#cmpBtn");
+  b.disabled = n < 2 || n > 4;
+  b.textContent = n ? `Compare (${n})` : "Compare";
+  b.title = n > 4 ? "Up to 4 runs at once" : "Tick 2 to 4 runs in the table";
+}
+
+const CMP_COLORS = ["#9BE836", "#7FB8FF", "#FFB547", "#FF7A90"];
+// Seconds since the run's first frame line, for each point ("HH:MM:SS", past midnight too).
+function runTimes(points) {
+  let base = null, last = 0, add = 0;
+  return points.map(p => {
+    const [h, m, s] = p[0].split(":").map(Number);
+    let t = h * 3600 + m * 60 + s + add;
+    if (base !== null && t < last) { add += 86400; t += 86400; }
+    if (base === null) base = t;
+    last = t;
+    return [(t - base) / 60, p[1], p[2]];
+  });
+}
+function chartMulti(canvas, series) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight || +canvas.getAttribute("height");
+  if (!w) return;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const g = canvas.getContext("2d");
+  g.scale(dpr, dpr);
+  g.clearRect(0, 0, w, h);
+  // The world only (3,000 draws or more, as the medians): menus and loading screens run at hundreds of fps.
+  const world = p => p[2] >= 3000;
+  const all = series.flatMap(s => s.points.filter(world));
+  if (all.length < 2) { g.fillStyle = "#5A6378"; g.font = "12px Segoe UI"; g.fillText("None of these runs reached the open world.", 8, h / 2); return; }
+  const top = Math.max(15, Math.ceil(Math.max(...all.map(p => p[1])) / 5) * 5), right = Math.max(1, ...series.flatMap(s => s.points.map(p => p[0])));
+  const pad = { l: 28, r: 8, t: 8, b: 18 };
+  const X = m => pad.l + (w - pad.l - pad.r) * m / right;
+  const Y = v => pad.t + (h - pad.t - pad.b) * (1 - v / top);
+  g.strokeStyle = "rgba(255,255,255,.06)"; g.fillStyle = "#5A6378"; g.font = "10px Segoe UI"; g.lineWidth = 1;
+  for (let v = 0; v <= top; v += top / 3) { g.beginPath(); g.moveTo(pad.l, Y(v)); g.lineTo(w - pad.r, Y(v)); g.stroke(); g.fillText(Math.round(v), 4, Y(v) + 3); }
+  const step = right > 60 ? 15 : right > 20 ? 5 : right > 5 ? 1 : .5;
+  for (let m = 0; m <= right; m += step) g.fillText(`${m} min`, Math.min(X(m), w - pad.r - 34), h - 4);
+  series.forEach((s, i) => {
+    // A gap where the run was out of the world (a menu, a loading screen).
+    g.beginPath();
+    let on = false;
+    for (const p of s.points) {
+      if (!world(p)) { on = false; continue; }
+      on ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]));
+      on = true;
+    }
+    g.strokeStyle = CMP_COLORS[i]; g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
+  });
+}
+function renderCompare(runs) {
+  const card = $("#cmpCard");
+  card.hidden = false;
+  chartMulti($("#cmpChart"), runs.map(r => ({ points: runTimes(r.points || []) })));
+  // (colours by class: the page's content policy drops inline styles)
+  $("#cmpLegend").innerHTML = runs.map((r, i) => `<span><i class="c${i}"></i>${r.started || r.file} · ${buildName(r.build)}</span>`).join("");
+  const length = r => { const t = runTimes(r.points || []); return t.length ? t[t.length - 1][0] : null; };
+  // Settings rows: cells that differ between the runs stand out; number rows: the best one does.
+  const rows = [
+    ["Build", r => buildName(r.build), "same"],
+    ["Console", r => consoleName(r.console) || "?", "same"],
+    ["Size", r => resName(r) || "–", "same"],
+    ["DLSS", r => dlssName(r.dlss) || "off", "same"],
+    ["Frame gen", r => fgName(r.framegen), "same"],
+    ["FPS limit", r => r.fpsCap ? (r.fpsCap === "1000" ? "none" : r.fpsCap) : "–", "same"],
+    ["Length (frame lines)", r => length(r) != null ? minutesText(length(r) * 60) : "–", null],
+    ["Median FPS", r => r.median, "max", 1],
+    ["Worst 10% FPS", r => r.low, "max", 1],
+    ["Best 10% FPS", r => r.high, "max", 1],
+    ["Shown with frame gen", r => r.fgRatio && r.median ? r.median * r.fgRatio : null, "max", 0],
+    ["Draws per frame", r => r.draws, null, 0],
+    ["VRAM peak (GB)", r => r.vramMb ? r.vramMb / 1024 : null, "min", 1],
+    ["Memory committed peak (GB)", r => r.commitMb ? r.commitMb / 1024 : null, "min", 1],
+    ["Card busy (last)", r => r.card != null ? r.card : null, null, 0],
+  ];
+  const t = $("#cmpTable");
+  t.innerHTML = `<thead><tr><th></th>${runs.map((r, i) => `<th><i class="dot c${i}"></i>${r.started || r.file}</th>`).join("")}</tr></thead>`;
+  const body = document.createElement("tbody");
+  for (const [label, get, mode, digits] of rows) {
+    const vals = runs.map(get);
+    const nums = vals.filter(v => typeof v === "number");
+    const target = mode === "max" ? Math.max(...nums) : mode === "min" ? Math.min(...nums) : null;
+    const differ = mode === "same" && new Set(vals.map(String)).size > 1;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<th>${label}</th>` + vals.map(v => {
+      const shown = v == null ? "–" : typeof v === "number" ? fmt(v, digits ?? 0) : v;
+      const cls = differ ? "diff" : typeof v === "number" && nums.length > 1 && v === target ? "win" : "";
+      return `<td class="${cls}">${shown}</td>`;
+    }).join("");
+    body.append(tr);
+  }
+  t.append(body);
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 // ---------- settings ----------
 const ICONS = {
   monitor: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
@@ -627,6 +841,27 @@ function launcherRows() {
   }
   row("Build", `Normal: victory.exe (${state.build.release || "not found"}). Diagnostics: slower, but the log says why each draw went missing; it needs the source (${state.build.diag || "not built"}).`, seg);
 
+  // The emulator, as on Home (players looked for trustno1's builds in the version list while this
+  // launcher's builds were picked): the version list below follows it.
+  {
+    const src = sourceOf(state.build.pick || "", state.build.recommended || "");
+    const eseg = document.createElement("div"); eseg.className = "seg";
+    for (const [v, t] of SOURCES) {
+      const b = document.createElement("button");
+      b.textContent = t; b.className = v === src ? "on" : "";
+      b.disabled = state.busy;
+      b.onclick = () => {
+        if (v === src) return;
+        const pick = pickForSource(v);
+        if (pick === null) { toast("The list of versions is not here yet (offline?). Try again in a moment.", "bad"); return; }
+        send("pickVersion", { pick });
+      };
+      eseg.append(b);
+    }
+    row("Emulator", src === "custom" ? "You play with your own victory.exe (below). Pick an emulator to go back to its releases."
+      : "Which emulator the game starts with (the same choice as on Home). The version list below shows its releases.", eseg);
+  }
+
   // Which version of the emulator picked on Home: trustno1's builds (the recommended one first),
   // Foxhound's releases, or this launcher's builds (its newest first); the player's own always.
   if (!state.versions && !state.versionsAsked) { state.versionsAsked = true; send("versions"); }
@@ -658,13 +893,17 @@ function launcherRows() {
       : pick && pick.startsWith("foxhound-") ? `${versionName(pick)}: readmet3xt-lab's fork, started the way its own launcher does (shaders, pipelines, then the game). Console, size, DLSS, frame generation, full screen and dark areas come from these settings; F1 and the stats panel are not in it, so change settings here between runs. Its frame generation shows in full screen only. `
       : pick ? `${versionName(pick)}, kept in your data folder (updates do not touch it). `
       : `The recommended build: ${versionName(rec)}, the most played and the last before the changes players found worse (VRAM and RAM filling up, green and purple pictures). `)
-    + "The emulator (trustno1, Foxhound or this launcher's) is picked on Home; here, which of its versions. Pick another if one plays worse on your PC, or a victory.exe you built. Another version has its own shader cache: Home says when a preload is needed."
+    + "The emulator is picked above (or on Home); here, which of its versions. Pick another if one plays worse on your PC, or a victory.exe you built. Another version has its own shader cache: Home says when a preload is needed."
     + (state.versions && state.versions.error ? ` <span class="warn">Could not list the releases: ${state.versions.error}</span>` : "");
   row("victory.exe version", vdesc, vsel);
 
   const tg = document.createElement("button"); tg.className = "toggle" + (state.prefs.closeOnPlay ? " on" : "");
   tg.onclick = () => send("prefs", { closeOnPlay: !state.prefs.closeOnPlay });
   row("Minimize on play", "Hides the launcher when the game starts.", tg);
+
+  const ov = document.createElement("button"); ov.className = "toggle" + (state.prefs.overlay !== false ? " on" : "");
+  ov.onclick = () => send("prefs", { overlay: state.prefs.overlay === false });
+  row("Stats overlay (F3)", "The launcher's own panel over the game: real FPS and the last minute of it, frame generation, draws and draws dropped, video memory, how busy the card is and RAM. It reads the game window, Windows and the log, nothing inside the emulator, so it works with every build (trustno1's, Foxhound, this launcher's). F3 in the game shows or hides it. If a build's own panel also shows, turn that one off in Settings.", ov);
 
   const ta = document.createElement("textarea"); ta.className = "extra"; ta.spellcheck = false;
   ta.placeholder = "VICTORY_NAME=value\n(one per line)"; ta.value = state.prefs.extra || "";
@@ -866,20 +1105,110 @@ function onMessage(m) {
     case "update": state.upd = m; renderUpdPill(); if ($("#v-settings").classList.contains("on") && state.section === "launcher" && !state.query) renderSettings(); break;
     case "state":
       state.running = m.running; state.busy = m.busy; state.live = m.live || null;
+      $("#skipBtn").hidden = m.phase !== "warm";
       if (!state.busy) closeAsked = 0;
       $("#stopBtn").textContent = closeAsked && Date.now() - closeAsked > 8000 ? "Force close" : "Close the game";
       renderHome();
       break;
     case "started": toast(m.preload ? (m.quick ? "Quick preload; the game starts right after." : "Full preload; the game starts right after.") : "Starting the game…", "good"); break;
-    case "recent": state.recent = m.runs || []; renderRecent(); break;
+    case "recent": state.recent = m.runs || []; renderRecent(); if (state.runs && !state.running) send("runs"); break;
+    case "runs": state.runs = m.runs || []; renderRuns(); break;
+    case "compare": updCompareBtn(); renderCompare(m.runs || []); break;
     case "ended": prog.warmup = false; prog.phase = null; renderStatus(); if (m.code && m.code !== 0) toast(`victory.exe exited with code ${m.code}. See the Output tab.`, "bad"); break;
     case "out": appendOut(m.lines || []); break;
     case "toast": toast(m.text, m.kind); break;
     case "saves": state.saves = m; renderSaves(); break;
     case "cache": state.cache = m; renderHome(); break;
     case "versions": state.versions = m; if ($("#v-settings").classList.contains("on") && state.section === "launcher" && !state.query) renderSettings(); if ($("#v-home").classList.contains("on")) renderQuick(); break;
+    case "reportFiles":
+      for (const f of m.files || []) if (!rep.files.some(x => x.path === f.path)) rep.files.push(f);
+      renderReport();
+      break;
+    case "reportSent":
+      $("#repSend").disabled = false;
+      if (m.error) {
+        $("#repNote").textContent = `Not sent: ${m.error}. You can try again, or save it as a .zip and post it in the channel.`;
+        toast("The report was not sent.", "bad");
+        break;
+      }
+      $("#repNote").textContent = "Sent. Thank you! The author got your report with the pictures, the log and your specs.";
+      toast("Report sent. Thank you!", "good");
+      // a fresh form for the next one
+      rep.files = []; $("#repTitle").value = ""; $("#repText").value = ""; $("#repSteps").value = "";
+      renderReport();
+      break;
+    case "reportSaved":
+      $("#repSave").disabled = false;
+      if (m.error) { toast("Could not save the report: " + m.error, "bad"); break; }
+      $("#repNote").textContent = `Saved: ${m.path} (${fmt(m.mb, 1)} MB).` + (m.mb > 25 ? " Over 25 MB: the channel may refuse it; leave out a long video, or post the video as a link." : " Post it in the channel with the copied text, or drag it into the GitHub issue.");
+      toast("Report saved on your desktop.", "good");
+      break;
   }
 }
+
+// ---------- bug report ----------
+// What the player writes, the media they add and what the launcher adds (the run's log, settings,
+// PC), saved as one .zip on the desktop; the launcher sends nothing anywhere.
+const REP_KINDS = [["crash", "Crash or freeze"], ["graphics", "Graphics"], ["performance", "Performance"], ["launcher", "Launcher"], ["other", "Other"]];
+const rep = { kind: "crash", files: [] };
+function renderReport() {
+  const seg = $("#repKind");
+  seg.innerHTML = "";
+  for (const [v, t] of REP_KINDS) {
+    const b = document.createElement("button");
+    b.textContent = t; b.className = v === rep.kind ? "on" : "";
+    b.onclick = () => { rep.kind = v; renderReport(); };
+    seg.append(b);
+  }
+  const box = $("#repFiles");
+  box.innerHTML = "";
+  $("#repCount").textContent = rep.files.length || "";
+  if (!rep.files.length) box.innerHTML = `<div class="saveempty">No screenshots or videos yet. A picture of the bug helps the most: "Capture the game window" takes one while the game is open.</div>`;
+  for (const f of rep.files) {
+    const it = document.createElement("div");
+    it.className = "repfile";
+    it.innerHTML = (f.thumb ? `<img alt="">` : `<div class="repicon"></div>`) + `<div class="repname"></div><div class="dim repmb"></div><button class="ghost sm" title="Take it out of the report">Remove</button>`;
+    if (f.thumb) $("img", it).src = f.thumb;
+    else $(".repicon", it).textContent = f.kind === "video" ? "VIDEO" : f.kind === "image" ? "IMAGE" : "FILE";
+    $(".repname", it).textContent = f.name;
+    $(".repmb", it).textContent = fmt(f.mb, 1) + " MB";
+    $("button", it).onclick = () => { rep.files = rep.files.filter(x => x !== f); renderReport(); };
+    box.append(it);
+  }
+  // The run it happened in: the newest by default.
+  const sel = $("#repRun"), was = sel.value;
+  sel.innerHTML = "";
+  for (const r of state.recent || [])
+    sel.add(new Option(`${r.started || r.file}${r.median != null ? ` · ${fmt(r.median, 1)} fps` : ""} · ${(END[r.end] || END.stopped)[0].toLowerCase()}`, r.file));
+  if (!sel.options.length) sel.add(new Option("no run yet", ""));
+  if (was && [...sel.options].some(o => o.value === was)) sel.value = was;
+}
+function repPayload() {
+  return {
+    title: $("#repTitle").value, kind: (REP_KINDS.find(k => k[0] === rep.kind) || REP_KINDS[4])[1], text: $("#repText").value, steps: $("#repSteps").value,
+    files: rep.files.map(f => f.path), log: $("#repLog").checked ? $("#repRun").value : "",
+    settings: $("#repSettings").checked, pc: $("#repPc").checked, contact: $("#repContact").value,
+  };
+}
+function repReady() {
+  if ($("#repText").value.trim() || rep.files.length) return true;
+  toast("Say what happened or add a picture first.", "bad"); $("#repText").focus();
+  return false;
+}
+$("#repAdd").onclick = () => send("reportAdd");
+$("#repCapture").onclick = () => send("reportCapture");
+$("#repSend").onclick = () => {
+  if (!repReady()) return;
+  const mb = rep.files.reduce((s, f) => s + (f.mb || 0), 0);
+  $("#repSend").disabled = true;
+  $("#repNote").textContent = mb > 20 ? `Sending (${fmt(mb, 0)} MB of pictures and videos: this can take a minute)…` : "Sending…";
+  send("reportSend", repPayload());
+};
+$("#repSave").onclick = () => {
+  if (!repReady()) return;
+  $("#repSave").disabled = true; $("#repNote").textContent = "Putting the report together…";
+  send("reportSave", repPayload());
+};
 
 // ---------- wiring ----------
 function show(view) {
@@ -887,8 +1216,20 @@ function show(view) {
   $$(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + view));
   if (view === "console") $("#outDot").hidden = true;
   if (view === "saves") send("saves");
+  if (view === "report") renderReport();
+  if (view === "sessions") send("runs");
   render();
 }
+$("#toRuns").onclick = () => { show("sessions"); setTimeout(() => $("#runsCard").scrollIntoView({ behavior: "smooth", block: "start" }), 50); };
+$("#runsReload").onclick = () => send("runs");
+$("#skipBtn").onclick = () => { $("#skipBtn").hidden = true; send("skipWarm"); };
+$("#cmpBtn").onclick = () => {
+  const names = [...picked].filter(f => (state.runs || []).some(r => r.file === f));
+  if (names.length < 2) return;
+  $("#cmpBtn").disabled = true; $("#cmpBtn").textContent = "Reading the logs…";
+  send("compare", { names });
+};
+$("#cmpClose").onclick = () => { $("#cmpCard").hidden = true; };
 $$(".nav").forEach(b => b.onclick = () => show(b.dataset.view));
 $$("[data-win]").forEach(b => b.onclick = () => send("win", { do: b.dataset.win }));
 document.addEventListener("click", e => { const o = e.target.closest("[data-open]"); if (o) send("open", { what: o.dataset.open }); });

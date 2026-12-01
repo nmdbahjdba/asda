@@ -17,6 +17,11 @@ sealed class Bridge : IDisposable
     readonly List<JsonObject> pending = new();
     bool wasRunning;
 
+    /// The stats panel over the game (F3), for any build: it reads the game window, Windows' counters
+    /// and the run's log, nothing inside the emulator.
+    readonly StatsOverlay overlay;
+    DateTime lastReport = DateTime.MinValue;
+
     public Bridge(MainForm form)
     {
         this.form = form;
@@ -25,6 +30,7 @@ sealed class Bridge : IDisposable
             Post(new JsonObject { ["type"] = "ended", ["code"] = code });
             SendLast();
         });
+        overlay = new StatsOverlay(() => prefs.Overlay);
         ticker = new System.Threading.Timer(_ => Tick(), null, 1500, 2000);
         // Updates: a first look a few seconds after the start, then every 6 hours.
         updTimer = new System.Threading.Timer(_ => _ = CheckUpdates(false), null, TimeSpan.FromSeconds(4), TimeSpan.FromHours(6));
@@ -206,7 +212,7 @@ sealed class Bridge : IDisposable
     {
         Flush();
         var running = Runner.GameRunning();
-        var o = new JsonObject { ["type"] = "state", ["running"] = running, ["busy"] = runner.Busy || Runner.AnyVictory() };
+        var o = new JsonObject { ["type"] = "state", ["running"] = running, ["busy"] = runner.Busy || Runner.AnyVictory(), ["phase"] = runner.Phase };
         if (running && Stats.NewestLog() is { } log)
         {
             // The live run: the last 2 MB of its log (about the last minute or two).
@@ -424,6 +430,7 @@ sealed class Bridge : IDisposable
                     if (m["extra"] is JsonNode e)
                         prefs.Extra = ((string?)e ?? "").Split('\n').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
                     if (m["closeOnPlay"] is JsonNode c) prefs.CloseOnPlay = (bool)c;
+                    if (m["overlay"] is JsonNode ov) prefs.Overlay = (bool)ov;
                     if (m["autoUpdate"] is JsonNode au) { prefs.AutoUpdate = (bool)au; autoFailed = false; }
                     prefs.Save();
                     Post(new JsonObject { ["type"] = "prefs", ["prefs"] = prefs.ToJson() });
@@ -468,6 +475,63 @@ sealed class Bridge : IDisposable
                 case "recent":
                     Task.Run(SendRecent);
                     return;
+                case "skipWarm":
+                    if (!runner.SkipWarm()) Toast("Nothing to skip now.", null);
+                    return;
+                // ---------- bug report ----------
+                case "reportAdd":
+                {
+                    var files = form.PickFiles("Add screenshots or videos of the bug", Report.Filter);
+                    Task.Run(() => Post(new JsonObject { ["type"] = "reportFiles", ["files"] = new JsonArray(files.Select(f => (JsonNode)Report.Describe(f)).ToArray()) }));
+                    return;
+                }
+                case "reportCapture":
+                    Task.Run(() =>
+                    {
+                        if (Report.CaptureGame() is { } shot) Post(new JsonObject { ["type"] = "reportFiles", ["files"] = new JsonArray(Report.Describe(shot)) });
+                        else Toast("The game is not open: there is no window to capture.", null);
+                    });
+                    return;
+                case "reportSave":
+                    Task.Run(() =>
+                    {
+                        try
+                        {
+                            var zip = Report.Save(m, prefs);
+                            var mb = new FileInfo(zip).Length / 1048576.0;
+                            Post(new JsonObject { ["type"] = "reportSaved", ["path"] = Report.Redact(zip), ["mb"] = Math.Round(mb, 1) });
+                            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{zip}\"") { UseShellExecute = true });
+                        }
+                        catch (Exception e) { Post(new JsonObject { ["type"] = "reportSaved", ["error"] = e.Message }); }
+                    });
+                    return;
+                case "reportSend":
+                {
+                    // One report every 2 minutes from a launcher: a double click or a loop does not flood the channel.
+                    if (DateTime.UtcNow - lastReport < TimeSpan.FromMinutes(2))
+                    {
+                        Post(new JsonObject { ["type"] = "reportSent", ["error"] = "a report was sent less than 2 minutes ago; wait a moment" });
+                        return;
+                    }
+                    lastReport = DateTime.UtcNow;
+                    _ = Task.Run(async () =>
+                    {
+                        var error = await Report.Send(m, prefs);
+                        if (error != null) lastReport = DateTime.MinValue;
+                        Post(new JsonObject { ["type"] = "reportSent", ["error"] = error });
+                    });
+                    return;
+                }
+                case "runs":
+                    // Every run the logs folder still has, for the Stats page's table.
+                    Task.Run(() => Post(new JsonObject { ["type"] = "runs", ["runs"] = Stats.Recent(60, Runner.GameRunning()) }));
+                    return;
+                case "compare":
+                {
+                    var names = (m["names"] as JsonArray)?.Select(n => (string?)n ?? "").ToList() ?? [];
+                    Task.Run(() => Post(new JsonObject { ["type"] = "compare", ["runs"] = Stats.Compare(names) }));
+                    return;
+                }
                 case "openLog":
                 {
                     var path = Stats.LogPath((string?)m["name"] ?? "");
@@ -577,5 +641,6 @@ sealed class Bridge : IDisposable
         ticker.Dispose();
         updTimer.Dispose();
         runner.Dispose();
+        overlay.Dispose();
     }
 }

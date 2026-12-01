@@ -218,6 +218,8 @@ sealed class Prefs
     public string VictoryCustom { get; set; } = "";
     /// The recommended release, as this fork's main last said (launcher/recommended.txt).
     public string Recommended { get; set; } = Updater.BuiltInRecommended;
+    /// The launcher's stats panel over the game (F3 shows or hides it), for every build.
+    public bool Overlay { get; set; } = true;
 
     /// The VIctory-NVIDIA release the zip's victory.exe was built on, from version.json.
     public static string BundledVictoryTag()
@@ -276,5 +278,6 @@ sealed class Prefs
         ["victoryPick"] = VictoryPick,
         ["recommended"] = Recommended,
         ["victoryCustom"] = VictoryCustom,
+        ["overlay"] = Overlay,
     };
 }

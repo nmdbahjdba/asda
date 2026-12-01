@@ -135,6 +135,24 @@ sealed class MainForm : Form
         return picked;
     }
 
+    public string[] PickFiles(string title, string filter)
+    {
+        string[] picked = [];
+        void Show()
+        {
+            using var dialog = new OpenFileDialog { Title = title, Filter = filter, Multiselect = true };
+            if (dialog.ShowDialog(this) == DialogResult.OK) picked = dialog.FileNames;
+        }
+        if (InvokeRequired) Invoke(Show); else Show();
+        return picked;
+    }
+
+    public void CopyText(string text)
+    {
+        void Do() { try { Clipboard.SetText(text); } catch { } }
+        if (InvokeRequired) Invoke(Do); else Do();
+    }
+
     public string? PickSaveFile(string title, string filter, string name)
     {
         string? picked = null;

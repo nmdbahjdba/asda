@@ -35,6 +35,18 @@ sealed class Runner : IDisposable
         return false;
     }
 
+    /// The game's window, or zero.
+    public static IntPtr GameWindow()
+    {
+        try
+        {
+            foreach (var p in Process.GetProcessesByName("victory"))
+                using (p) if (p.MainWindowHandle != IntPtr.Zero) return p.MainWindowHandle;
+        }
+        catch { }
+        return IntPtr.Zero;
+    }
+
     public static bool AnyVictory()
     {
         try { var all = Process.GetProcessesByName("victory"); foreach (var p in all) p.Dispose(); return all.Length > 0; }
@@ -123,6 +135,7 @@ sealed class Runner : IDisposable
         var id = Paths.PickedId(prefs) ?? "foxhound";
         foreach (var note in setup.Notes) output(note + "\n", "warn");
         chain = true;
+        skip = false;
         Task.Run(() =>
         {
             int code = 0;
@@ -131,26 +144,48 @@ sealed class Runner : IDisposable
                 var began = DateTime.Now;
                 if (preload || !Foxhound.Prepared(victory, stamp))
                 {
+                    Phase = "shaders";
                     output("Foxhound: translating the title's shaders (once per build and set of switches; a few minutes)…\n", "cmd");
                     code = Step(victory, $"shaders {Quote(gameDir)}", folder, toolEnv, null, null);
                     if (code != 0) { output($"Foxhound: the shaders step stopped (code {code}). Is the game folder right?\n", "warn"); return; }
                     Foxhound.MarkPrepared(victory, stamp);
                 }
-                output("Foxhound: compiling the pipelines earlier runs asked for (seconds; longer after a driver update)…\n", "cmd");
+                // A first Foxhound run starts from the list of pipelines trustno1's builds already
+                // know (the same title, the same records): all of them are made now, not in the game.
+                if (Foxhound.SeedPipelines() is { } seeded) output(seeded + "\n", "cmd");
+                Phase = "warm";
+                output("Foxhound: compiling the pipelines earlier runs asked for (seconds when they are done; up to an hour the first time or after a driver update). Skip starts the game now: the rest are compiled as scenes need them.\n", "cmd");
                 code = Step(victory, "warm", folder, toolEnv, null, null);
+                if (skip) { output("Foxhound: pipelines skipped; the game starts now.\n", "cmd"); code = 0; }
                 if (code != 0) { output($"Foxhound: the pipelines step stopped (code {code}); the game was not started.\n", "warn"); return; }
                 if (preload) output($"Shaders preloaded in {(DateTime.Now - began).TotalMinutes:0.0} min (Foxhound).\n", null);
                 var header = $"# {id} console={setup.Console} switches: "
                     + string.Join(" ", setup.Env.Where(p => p.Key != "VICTORY_GAME_DIR").OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + "=" + p.Value))
                     + (setup.Env.ContainsKey("VICTORY_FRAMEGEN") ? " VICTORY_FRAMEGEN_X=" + (setup.Env.TryGetValue("VICTORY_FRAMEGEN_FRAMES", out var n) ? n : "2") : "");
                 output("Foxhound: starting the game (its window appears in about half a minute).\n", "cmd");
+                Phase = "game";
                 code = Step(victory, $"run {Quote(prefs.GameExe)} --console {setup.Console} --execute", folder, setup.Env,
-                    pid => Path.Combine(Paths.Logs, $"victory-foxhound-{DateTime.Now:yyyyMMdd-HHmmss}-{pid}.log"), header);
+                    // (UTC in the name, as the game's own logs: Recent runs reads the start from it)
+                    pid => Path.Combine(Paths.Logs, $"victory-foxhound-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{pid}.log"), header);
             }
             catch (Exception e) { output("Foxhound: " + e.Message + "\n", "warn"); code = -1; }
-            finally { chain = false; ended(code); }
+            finally { chain = false; Phase = ""; ended(code); }
         });
         return null;
+    }
+
+    /// Where a Foxhound start is: "shaders", "warm" (the pipelines step, which Skip ends), "game", or "".
+    public volatile string Phase = "";
+    volatile bool skip;
+
+    /// Ends Foxhound's pipelines step and starts the game at once (as its own launcher's Skip).
+    public bool SkipWarm()
+    {
+        if (Phase != "warm" || process is not { } p) return false;
+        skip = true;
+        // `warm` runs its compiles in child processes; they end with it.
+        try { p.Kill(true); } catch { }
+        return true;
     }
 
     /// One Foxhound step to its end. With `log`, everything it prints goes to that file and only

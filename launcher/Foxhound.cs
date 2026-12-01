@@ -140,6 +140,33 @@ static class Foxhound
         catch { }
     }
 
+    /// The lists trustno1's builds keep of every pipeline and shader the title made (the title's own
+    /// records, the same files in both forks: Foxhound's launcher reads them from that folder itself),
+    /// copied into Foxhound's cache when it has none yet: `warm` then makes all of them before the
+    /// first run, instead of the game making them as scenes need them (missing objects, 3 fps for
+    /// minutes: run of 2026-11-30). Says what it did, or null.
+    public static string? SeedPipelines()
+    {
+        var from = Path.Combine(Paths.Home, "cache", "pipelines");
+        var to = Path.Combine(CacheDir, "pipelines");
+        if (File.Exists(Path.Combine(to, "known-pipelines.bin")) || !File.Exists(Path.Combine(from, "known-pipelines.bin"))) return null;
+        try
+        {
+            Directory.CreateDirectory(to);
+            long bytes = 0;
+            foreach (var name in new[] { "known-shaders.bin", "known-pipelines.bin", "early-pipelines.txt" })
+            {
+                var src = Path.Combine(from, name);
+                if (!File.Exists(src)) continue;
+                File.Copy(src, Path.Combine(to, name + ".part"), true);
+                File.Move(Path.Combine(to, name + ".part"), Path.Combine(to, name), true);
+                bytes += new FileInfo(src).Length;
+            }
+            return $"Foxhound: took over the list of pipelines your earlier runs made ({bytes / 1048576} MB), so they are all compiled now.";
+        }
+        catch (Exception e) { return "Foxhound: could not take over the earlier pipeline list: " + e.Message; }
+    }
+
     /// Whether the picked Foxhound build still needs its shaders translated ("cold"), or "warm".
     public static string CacheState(Prefs prefs)
     {
