@@ -5,4 +5,4 @@
 #
 # trustno1 v2026.11.28.03: the most downloaded official build (92,000), and the last one before
 # the changes players found worse (VRAM and RAM filling up, green and purple pictures).
-trustno1-v2026.11.28.03
+foxhound-v0.8.2
