@@ -10,8 +10,9 @@ namespace VictoryLauncher;
 
 static partial class Stats
 {
-    // "INFO victory_gpu::host: 12.3 fps, 81.2 ms/frame (...), 8500 draws/frame, dropped 120 without a host pipeline (0 being made)"
-    [GeneratedRegex(@"(\d\d):(\d\d):(\d\d)\.\d+Z\s+INFO victory_gpu::host: ([\d.]+) fps, ([\d.]+) ms/frame \(([\d.]+) preparing.*?(\d+) draws/frame, dropped (\d+) without a host pipeline \((\d+) being made\)")]
+    // "INFO victory_gpu::host: 12.3 fps, 81.2 ms/frame (...), 8500 draws/frame, dropped 120 without a host pipeline (0 being made)";
+    // trustno1's builds from v2026.11.30 say "dropped 120 draws or dispatches (0 being made)": both are read.
+    [GeneratedRegex(@"(\d\d):(\d\d):(\d\d)\.\d+Z\s+INFO victory_gpu::host: ([\d.]+) fps, ([\d.]+) ms/frame \(([\d.]+) preparing.*?(\d+) draws/frame, dropped (\d+) (?:without a host pipeline|draws or dispatches) \((\d+) being made\)")]
     private static partial Regex FrameLine();
     [GeneratedRegex(@"DLSS Frame Generation: (\d+) presents with it on, (\d+) off, (\d+) frames shown by it")]
     private static partial Regex FrameGenLine();
@@ -118,7 +119,7 @@ static partial class Stats
 
     [GeneratedRegex(@"hits=(\d+) misses=(\d+)")]
     private static partial Regex CacheLine();
-    [GeneratedRegex(@"(\d+) draws/frame, dropped \d+ without a host pipeline \((\d+) being made\)")]
+    [GeneratedRegex(@"(\d+) draws/frame, dropped \d+ (?:without a host pipeline|draws or dispatches) \((\d+) being made\)")]
     private static partial Regex MakingLine();
 
     /// Whether the run in `path` found the shaders and pipelines ready: "warm", "cold" (the cache
