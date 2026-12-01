@@ -309,7 +309,7 @@ static partial class Saves
         }
         var readme = archive.CreateEntry(name + "/Readme.txt");
         using var w = new StreamWriter(readme.Open());
-        w.WriteLine("A GTA VI save for VIctory, exported by the VIctory NVIDIA launcher.");
+        w.WriteLine("A GTA VI save for VIctory, exported by KLK Launcher.");
         w.WriteLine("With the launcher: Saves > Import, then Load.");
         w.WriteLine("By hand: copy the \"victory\" folder into %LOCALAPPDATA% (replace the files), with the game closed.");
     }

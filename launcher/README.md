@@ -1,7 +1,13 @@
-# VIctory NVIDIA Launcher
+# KLK Launcher
 
-Launcher and F1 menu by [asdaasdsaddf](https://github.com/asdaasdsaddf) (**klklk#9353** on Fluxer).
-Built on [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) by trustno1-coder.
+By **klklk** ([asdaasdsaddf](https://github.com/asdaasdsaddf), **klklk#9353** on Fluxer): the launcher, its
+stats overlay (F3), run comparison, bug reports and F1 menu.
+It plays emulators made by others, picked on Home: [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)
+by trustno1-coder and [Foxhound](https://github.com/readmet3xt-lab/foxhound) by readmet3xt-lab.
+
+New in 1.3.0: the stats overlay over the game for every build (F3), Stats › All runs (sort, filter,
+compare runs side by side), the Report tab (description, screenshots, videos, log and specs sent to
+the author), and Foxhound fixes (pipelines taken over from earlier runs, Skip pipelines).
 
 One window to set up and start the game without editing files:
 

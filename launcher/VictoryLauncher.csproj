@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <!-- VIctory NVIDIA launcher (asdaasdsaddf): a WebView2 window over a local page, in the way of
        Project Neptune VI's launcher (GPL-3.0-or-later, launcher/ of its source), written anew for
        this fork's `victory play`, its F1 settings file and its logs. -->
@@ -10,7 +10,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>VictoryLauncher</RootNamespace>
     <AssemblyName>VIctoryLauncher</AssemblyName>
-    <Product>VIctory NVIDIA Launcher</Product>
+    <Product>KLK Launcher</Product>
     <Version>1.3.0</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>app.ico</ApplicationIcon>

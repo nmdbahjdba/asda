@@ -206,7 +206,7 @@ sealed partial class StatsOverlay : IDisposable
     List<(string Text, Color Color, bool Big)> Lines()
     {
         var dim = Color.FromArgb(0x8C, 0x95, 0xA8);
-        var fpsColor = fps >= 30 ? Color.FromArgb(0x9B, 0xE8, 0x36) : fps >= 15 ? Color.FromArgb(0xFF, 0xB5, 0x47) : Color.FromArgb(0xFF, 0x7A, 0x90);
+        var fpsColor = fps >= 30 ? Color.FromArgb(0x2D, 0xE1, 0xC2) : fps >= 15 ? Color.FromArgb(0xFF, 0xB5, 0x47) : Color.FromArgb(0xFF, 0x7A, 0x90);
         var lines = new List<(string, Color, bool)>
         {
             ($"{F(fps)} FPS   {F(ms, 1)} MS", fpsColor, true),
@@ -271,7 +271,7 @@ sealed partial class StatsOverlay : IDisposable
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            BackColor = Color.FromArgb(0x0B, 0x0E, 0x13);
+            BackColor = Color.FromArgb(0x12, 0x0A, 0x1A);
             Opacity = 0.86;
             DoubleBuffered = true;
             Size = new Size(330, 190);
@@ -315,7 +315,7 @@ sealed partial class StatsOverlay : IDisposable
                     // the last minute of frame rate under the big line
                     var top = Math.Max(30, History.Max());
                     var pts = History.Select((v, i) => new PointF(10 + 300f * i / Math.Max(1, History.Length - 1), y + 34 - 32f * (float)(v / top))).ToArray();
-                    using var pen = new Pen(Color.FromArgb(0x9B, 0xE8, 0x36), 1.6f);
+                    using var pen = new Pen(Color.FromArgb(0xFF, 0x7A, 0xB6), 1.6f);
                     using var grid = new Pen(Color.FromArgb(40, 255, 255, 255), 1f);
                     g.DrawLine(grid, 10, y + 34 - 32f * (float)(30 / top), 310, y + 34 - 32f * (float)(30 / top));
                     g.DrawLines(pen, pts);

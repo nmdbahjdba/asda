@@ -15,9 +15,9 @@ sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "VIctory NVIDIA";
+        Text = "KLK Launcher";
         try { Icon = new Icon(Path.Combine(AppContext.BaseDirectory, "app.ico")); } catch { }
-        BackColor = Color.FromArgb(0x0B, 0x0E, 0x13);
+        BackColor = Color.FromArgb(0x12, 0x0A, 0x1A);
         view.Dock = DockStyle.Fill;
         view.DefaultBackgroundColor = BackColor;
         Controls.Add(view);
@@ -32,7 +32,7 @@ sealed class MainForm : Form
         FitToScreen();
         try
         {
-            int dark = 1, edge = 0x00130E0B;   // #0B0E13 as 0x00BBGGRR
+            int dark = 1, edge = 0x001A0A12;   // #120A1A as 0x00BBGGRR
             DwmSetWindowAttribute(Handle, 20, ref dark, 4);
             DwmSetWindowAttribute(Handle, 34, ref edge, 4);
             DwmSetWindowAttribute(Handle, 35, ref edge, 4);

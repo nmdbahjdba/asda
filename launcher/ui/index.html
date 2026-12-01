@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
-<title>VIctory NVIDIA</title>
+<title>KLK Launcher</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -12,8 +12,8 @@
 
 <header class="titlebar drag">
   <div class="brand">
-    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="gm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9BE836"/><stop offset="1" stop-color="#4E8F00"/></linearGradient></defs><rect x="1" y="1" width="30" height="30" rx="8" fill="#141A22" stroke="url(#gm)" stroke-width="1.5"/><path d="M8 9l8 15 8-15" fill="none" stroke="url(#gm)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <span class="name">VIctory <b>NVIDIA</b></span>
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="gm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF3D8B"/><stop offset="1" stop-color="#FF9F43"/></linearGradient></defs><rect x="1" y="1" width="30" height="30" rx="8" fill="url(#gm)"/><path d="M11 8v16M21 8l-8.5 8L21 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span class="name">KLK <b>Launcher</b></span>
     <span class="pill" id="buildPill">…</span>
     <button class="pill upd" id="updPill" hidden></button>
   </div>
@@ -42,15 +42,12 @@
     <section class="view on" id="v-home">
       <div class="hero">
         <div class="heroart" aria-hidden="true">
-          <svg viewBox="0 0 600 300" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="road" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#76B900" stop-opacity=".0"/><stop offset="1" stop-color="#76B900" stop-opacity=".25"/></linearGradient></defs>
-            <path d="M0 300 L250 120 L350 120 L600 300 Z" fill="url(#road)"/><path d="M300 120 L300 300" stroke="#76B900" stroke-opacity=".35" stroke-width="3" stroke-dasharray="14 16"/>
-            <g fill="#9BE836" fill-opacity=".5"><circle cx="80" cy="40" r="1.6"/><circle cx="190" cy="70" r="1.1"/><circle cx="420" cy="30" r="1.4"/><circle cx="520" cy="80" r="1.2"/><circle cx="560" cy="20" r="1"/></g>
-            <g stroke="#9BE836" stroke-opacity=".18"><path d="M20 120h120M460 120h120"/></g></svg>
+          <svg viewBox="0 0 600 300" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD36E"/><stop offset=".55" stop-color="#FF7A59"/><stop offset="1" stop-color="#FF3D8B"/></linearGradient><linearGradient id="road" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF3D8B" stop-opacity="0"/><stop offset="1" stop-color="#FF3D8B" stop-opacity=".28"/></linearGradient><clipPath id="sunclip"><rect x="0" y="0" width="600" height="126"/></clipPath></defs><g clip-path="url(#sunclip)" opacity=".85"><circle cx="455" cy="128" r="74" fill="url(#sun)"/><g fill="#1A0E24"><rect x="370" y="92" width="180" height="4"/><rect x="370" y="104" width="180" height="6"/><rect x="370" y="116" width="180" height="8"/></g></g><path d="M0 126h600" stroke="#FF7AB6" stroke-opacity=".45" stroke-width="1.5"/><path d="M0 300 L250 126 L350 126 L600 300 Z" fill="url(#road)"/><path d="M300 126 L300 300" stroke="#FF9F43" stroke-opacity=".45" stroke-width="3" stroke-dasharray="14 16"/><g stroke="#FF7AB6" stroke-opacity=".16"><path d="M0 160h600M0 200h600M0 250h600M120 300L270 126M480 300L330 126"/></g><g fill="#FFD36E" fill-opacity=".55"><circle cx="80" cy="40" r="1.6"/><circle cx="190" cy="70" r="1.1"/><circle cx="260" cy="24" r="1.4"/><circle cx="560" cy="20" r="1"/></g></svg>
         </div>
         <div class="herobody">
           <div class="status" id="heroStatus" tabindex="0" aria-describedby="heroTip"><i class="sdot"></i><span class="eyebrow" id="heroEye">READY TO PLAY</span><span class="sinfo" aria-hidden="true">?</span><div class="tip" id="heroTip" role="tooltip"><b id="heroTipT"></b><span id="heroTipB"></span></div></div>
           <h1>GTA VI <span>on PC</span></h1>
-          <div class="herosub" id="heroSub">VIctory-NVIDIA · your Xbox Series dump</div>
+          <div class="herosub" id="heroSub">KLK Launcher · your Xbox Series dump</div>
           <div class="quick" id="quick"></div>
           <div class="acts">
             <button class="play" id="playBtn"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg><span>Play</span></button>
@@ -235,7 +232,7 @@
           <p><b>The game stops after a few minutes with 16 GB of RAM:</b> Windows runs out of memory. Play on Series S, close the browser and raise the page file to 32 GB.</p>
           <p><b>Which victory.exe:</b> by default the recommended build (trustno1's official v2026.11.28.03, the most played and the last before VRAM/RAM filling up). Settings › Launcher › victory.exe version lists every official trustno1 build and this launcher's own, or takes a victory.exe you built.</p>
           <p><b>FPS stuck at 30:</b> the FPS limit is 30 (in F1 or here). Set it to No limit.</p>
-          <p><b>Sending a log:</b> Home › Recent runs › Show, or the Logs folder. The newest <code>victory-nvidia-play-….log</code> is the one.</p>
+          <p><b>Reporting a bug:</b> the Report tab sends your description, screenshots or videos, the run's log and your specs straight to the author. The logs are also in the Logs folder.</p>
           <div class="acts sm"><button class="ghost sm" data-open="logs">Logs folder</button><button class="ghost sm" data-open="github">VIctory-NVIDIA on GitHub</button></div>
         </div>
       </div>
@@ -246,10 +243,10 @@
       <div class="pad">
         <h2>About</h2>
         <div class="card wide">
-          <p class="credit">Launcher and F1 menu by <b>asdaasdsaddf</b> <span class="sub">(github.com/asdaasdsaddf)</span>, <b>klklk#9353</b> on Fluxer</p>
-          <p>Built on <b>VIctory-NVIDIA</b> by trustno1-coder (GPL-3.0-or-later): it starts the game through the fork's own <code>victory play</code> and edits the same <code>victory-settings.txt</code> the F1 menu uses.</p>
+          <p class="credit"><b>KLK Launcher</b> by <b>klklk</b> (klklk#9353 on Fluxer, <span class="sub">github.com/asdaasdsaddf</span>): the launcher, its stats overlay, run comparison, bug reports and F1 menu.</p>
+          <p>The emulators it plays are other people's work, each picked on Home: <b>VIctory-NVIDIA</b> by trustno1-coder and <b>Foxhound</b> by readmet3xt-lab (both GPL-3.0-or-later). The launcher starts them, edits the same <code>victory-settings.txt</code> the F1 menu uses, and reads their logs.</p>
           <p>The window's shape (a WebView2 window with the page drawing the title bar) follows the Project Neptune VI launcher (GPL-3.0-or-later), written anew for this fork.</p>
-          <p class="sub">No game files come with the launcher; it uses your own dump. Nothing is sent to the internet.</p>
+          <p class="sub">No game files come with the launcher; it uses your own dump. It sends nothing on its own: only a bug report you send from the Report tab goes out, to the author.</p>
           <div class="acts sm"><button class="ghost sm" data-open="author">asdaasdsaddf on GitHub</button><button class="ghost sm" data-open="github">VIctory-NVIDIA on GitHub</button><button class="ghost sm" data-open="repo">Source folder</button><button class="ghost sm" data-open="home">Data folder</button></div>
         </div>
       </div>
@@ -258,9 +255,9 @@
 </div>
 
 <footer class="credits">
-  <span>Launcher &amp; F1 menu by <button class="link" data-open="author">asdaasdsaddf</button> (klklk#9353 on Fluxer)</span>
+  <span><b>KLK Launcher</b> by <button class="link" data-open="author">klklk</button> (klklk#9353 on Fluxer)</span>
   <span class="sep">·</span>
-  <span>built on <button class="link" data-open="github">VIctory NVIDIA</button> by trustno1-coder</span>
+  <span>plays <button class="link" data-open="github">VIctory-NVIDIA</button> by trustno1-coder and Foxhound by readmet3xt-lab</span>
 </footer>
 
 <div class="modal" id="detectModal" hidden>

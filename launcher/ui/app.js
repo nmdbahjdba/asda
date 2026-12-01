@@ -494,11 +494,11 @@ function chart(canvas, points) {
   draws.forEach((d, i) => { const bh = (h - pad.t - pad.b) * d / dmax * .8; g.fillRect(X(i) - bw / 2, h - pad.b - bh, bw, bh); });
   // fps
   const grad = g.createLinearGradient(0, pad.t, 0, h - pad.b);
-  grad.addColorStop(0, "rgba(155,232,54,.35)"); grad.addColorStop(1, "rgba(155,232,54,0)");
+  grad.addColorStop(0, "rgba(255,122,182,.35)"); grad.addColorStop(1, "rgba(255,122,182,0)");
   g.beginPath(); fps.forEach((f, i) => i ? g.lineTo(X(i), Y(f)) : g.moveTo(X(i), Y(f)));
   g.lineTo(X(fps.length - 1), h - pad.b); g.lineTo(X(0), h - pad.b); g.closePath(); g.fillStyle = grad; g.fill();
   g.beginPath(); fps.forEach((f, i) => i ? g.lineTo(X(i), Y(f)) : g.moveTo(X(i), Y(f)));
-  g.strokeStyle = "#9BE836"; g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
+  g.strokeStyle = "#FF7AB6"; g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
   g.fillStyle = "#8C95A8"; g.fillText(points[0][0], pad.l, h - 3); const t = points[points.length - 1][0]; g.fillText(t, w - pad.r - g.measureText(t).width, h - 3);
 }
 
@@ -638,7 +638,7 @@ function updCompareBtn() {
   b.title = n > 4 ? "Up to 4 runs at once" : "Tick 2 to 4 runs in the table";
 }
 
-const CMP_COLORS = ["#9BE836", "#7FB8FF", "#FFB547", "#FF7A90"];
+const CMP_COLORS = ["#FF7AB6", "#2DE1C2", "#FF9F43", "#A57BFF"];
 // Seconds since the run's first frame line, for each point ("HH:MM:SS", past midnight too).
 function runTimes(points) {
   let base = null, last = 0, add = 0;

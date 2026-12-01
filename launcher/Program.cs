@@ -1,4 +1,4 @@
-// VIctory NVIDIA launcher: start-up, one window at a time.
+// KLK Launcher (klklk): start-up, one window at a time.
 using System.Diagnostics;
 
 namespace VictoryLauncher;
@@ -25,7 +25,7 @@ static class Program
         using var single = new Mutex(true, @"Local\VIctoryNvidiaLauncher", out bool first);
         if (!first)
         {
-            MessageBox.Show("The launcher is already open.", "VIctory NVIDIA", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("The launcher is already open.", "KLK Launcher", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         Updater.CleanUp();

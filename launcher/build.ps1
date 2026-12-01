@@ -1,5 +1,5 @@
 # Builds the launcher into launcher\dist (needs the .NET 8 SDK; the WebView2 runtime comes with
-# Windows 11). -Shortcut puts "VIctory NVIDIA" on the desktop. -Package also makes the release zip
+# Windows 11). -Shortcut puts "KLK Launcher" on the desktop. -Package also makes the release zip
 # (launcher\dist\VIctoryLauncher-<version>.zip) with target\release\victory.exe and a version.json
 # naming the VIctory-NVIDIA release that victory.exe is built on (-VictoryTag, else the newest tag).
 param([switch]$Shortcut, [switch]$Package, [string]$VictoryTag)
@@ -12,10 +12,10 @@ try {
     Write-Host "Launcher: $exe"
     if ($Shortcut) {
         $desk = [Environment]::GetFolderPath('Desktop')
-        $s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desk 'VIctory NVIDIA.lnk'))
+        $s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desk 'KLK Launcher.lnk'))
         $s.TargetPath = $exe; $s.WorkingDirectory = Split-Path $exe; $s.IconLocation = "$exe,0"
         $s.Save()
-        Write-Host 'Shortcut "VIctory NVIDIA" on the desktop.'
+        Write-Host 'Shortcut "KLK Launcher" on the desktop.'
     }
     if ($Package) {
         $version = ([xml](Get-Content VictoryLauncher.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
